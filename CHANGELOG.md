@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 (2026-11-24)
+
+- Improved Desktop chat continuation after manual and quota-triggered account switches, including retry notices and running-job counts.
+- Fixed smart account selection when quota windows arrive out of order or reset times are slightly ahead of the local clock.
+
 ## 0.5.0 (2026-11-21)
 
 - Added Spanish, Japanese and German to the Windows interface and Store package.
