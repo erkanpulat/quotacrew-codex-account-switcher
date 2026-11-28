@@ -32,6 +32,7 @@ from codex_account_manager.core.errors import (
     ConnectionNotReadyError,
     ConversationHistoryTooLargeError,
     DesktopContinuationRequired,
+    NativeOperationRejectedError,
     OwnerNotFoundError,
     TransactionError,
 )
@@ -83,41 +84,69 @@ def goal_allows_continuation(goal: GoalInfo | None) -> bool:
     )
 
 
+def _turn_failed_at_quota_limit(turn: dict) -> bool:
+    error = turn.get("error")
+    return (
+        normalize_turn_status(turn.get("status")) == "failed"
+        and isinstance(error, dict)
+        and error.get("codexErrorInfo") == "usageLimitExceeded"
+    )
+
+
 def has_verified_limit_turn(turn: dict | None, goal: GoalInfo | None) -> bool:
     if not turn or not goal_allows_continuation(goal):
         return False
-    error = turn.get("error")
-    status = normalize_turn_status(turn.get("status"))
-    if status == "failed":
-        # Failed turn with usageLimitExceeded is reliable regardless of goal.present
-        return isinstance(error, dict) and error.get("codexErrorInfo") == "usageLimitExceeded"
-    return bool(
-        status == "completed"
+    return _turn_failed_at_quota_limit(turn) or (
+        normalize_turn_status(turn.get("status")) == "completed"
         and goal is not None
         and goal.present
         and goal.status == "usageLimited"
     )
 
 
+async def is_blocked_goal_chat_at_quota_limit(
+    adapter: CodexAppServer, thread_id: str, turn: dict | None, goal: GoalInfo | None
+) -> bool:
+    return (
+        turn is not None
+        and isinstance(turn.get("id"), str)
+        and goal is not None
+        and goal.present
+        and goal.status == "blocked"
+        and _turn_failed_at_quota_limit(turn)
+        and await adapter.is_chat_turn(thread_id, turn["id"])
+    )
+
+
 def matches_desktop_interruption(
-    ticket: ContinuationTicket, turn: dict | None, goal: GoalInfo | None
+    ticket: ContinuationTicket,
+    turn: dict | None,
+    goal: GoalInfo | None,
+    *,
+    blocked_goal_chat: bool = False,
 ) -> bool:
     if (
         not turn
         or turn.get("id") != ticket.turn_id
         or goal is None
-        or goal_signature(goal) != ticket.goal_signature
+        or goal_signature(goal, include_blocked=blocked_goal_chat) != ticket.goal_signature
     ):
         return False
     if ticket.resume_running_turn:
         return bool(
             ticket.desktop
             and not ticket.owner_id
-            and (not goal.present or goal.status == "active")
-            and goal_allows_continuation(goal)
+            and (
+                (blocked_goal_chat and goal.present and goal.status == "blocked")
+                or (
+                    (not goal.present or goal.status == "active") and goal_allows_continuation(goal)
+                )
+            )
             and normalize_turn_status(turn.get("status")) == "interrupted"
             and not turn.get("error")
         )
+    if blocked_goal_chat:
+        return goal.present and goal.status == "blocked" and _turn_failed_at_quota_limit(turn)
     return has_verified_limit_turn(turn, goal)
 
 
@@ -201,14 +230,13 @@ class ContinuationSupervisor:
             log.warning("Could not persist continuation status (stage=%s).", stage)
         bus.publish("continuation.status", thread_id=thread_id, state=state, stage=stage)
 
-    async def _local_allows(self, thread_id: str) -> bool:
+    async def _local_allows(self, thread_id: str, *, blocked_goal_chat: bool = False) -> bool:
         checkpoint = await self.goals.get(thread_id)
         if checkpoint is None:
             return True
         if checkpoint.user_cleared:
             return False
-        # Reconciliation marks a native usage limit as blocked. Only that specific
-        # account-limit state may be resumed; user pauses and goal budgets remain intact.
+        # A blocked native goal may coexist with an independent Desktop chat turn.
         return checkpoint.local_status in {
             GoalState.ACTIVE,
             GoalState.ACTIVE_AFTER_HANDOFF,
@@ -216,7 +244,10 @@ class ContinuationSupervisor:
             GoalState.RESUMING,
         } or (
             checkpoint.local_status == GoalState.BLOCKED
-            and checkpoint.native_goal_status == "usageLimited"
+            and (
+                checkpoint.native_goal_status == "usageLimited"
+                or (blocked_goal_chat and checkpoint.native_goal_status == "blocked")
+            )
         )
 
     async def prepare(
@@ -224,9 +255,6 @@ class ContinuationSupervisor:
     ) -> ContinuationTicket | None:
         if not await self.enabled():
             await self.report(thread_id, "skipped", "disabled")
-            return None
-        if not await self._local_allows(thread_id):
-            await self.report(thread_id, "needs_user", "checkpoint")
             return None
         adapter = self.factory()
         try:
@@ -246,7 +274,18 @@ class ContinuationSupervisor:
                 await self.report(thread_id, "skipped", "disabled")
                 return None
             goal = await adapter.get_goal(thread_id)
+            check_chat = desktop and not ide_thread
+            if not await self._local_allows(
+                thread_id,
+                blocked_goal_chat=check_chat and goal is not None and goal.status == "blocked",
+            ):
+                await self.report(thread_id, "needs_user", "checkpoint")
+                return None
             if goal is None:
+                if capture_running:
+                    raise ConnectionNotReadyError(
+                        "Could not verify the goal before Desktop restart."
+                    )
                 raise AppServerError("Could not verify the goal before preparing continuation.")
             turn: dict | None
             if ide_thread:
@@ -255,10 +294,12 @@ class ContinuationSupervisor:
                 if owner.blocked:
                     await self.report(thread_id, "needs_user", "owner_busy")
                     return None
-            elif capture_running and not goal.present:
+            elif capture_running and (not goal.present or goal.status == "blocked"):
                 await adapter.require_bounded_desktop_history(thread_id)
                 turn = await self.native.manual_switch_turn(thread_id)
                 if turn["status"] != "inProgress":
+                    if goal.status == "blocked":
+                        await self.report(thread_id, "needs_user", "goal_blocked")
                     return None
             elif capture_running:
                 turn = await adapter.latest_turn(thread_id)
@@ -276,10 +317,19 @@ class ContinuationSupervisor:
                     if desktop
                     else await adapter.latest_turn(thread_id)
                 )
+            blocked_goal_chat = check_chat and (
+                (goal.present and goal.status == "blocked")
+                if capture_running
+                else await is_blocked_goal_chat_at_quota_limit(adapter, thread_id, turn, goal)
+            )
             if (
                 not turn
                 or not turn.get("id")
-                or (not capture_running and not has_verified_limit_turn(turn, goal))
+                or (
+                    not capture_running
+                    and not blocked_goal_chat
+                    and not has_verified_limit_turn(turn, goal)
+                )
             ):
                 if report_unlimited:
                     await self.report(thread_id, "skipped", "verification")
@@ -287,13 +337,13 @@ class ContinuationSupervisor:
             ticket = ContinuationTicket(
                 thread_id,
                 turn["id"],
-                goal_signature=goal_signature(goal),
+                goal_signature=goal_signature(goal, include_blocked=blocked_goal_chat),
                 desktop=desktop,
                 owner_id=owner_id,
                 resume_running_turn=capture_running,
             )
             if desktop and not owner_id:
-                if goal.present:
+                if goal.present and not blocked_goal_chat:
                     await self._release_history_block(ticket)
                 elif await self._isolate_large_history(adapter, ticket):
                     return None
@@ -703,13 +753,15 @@ class ContinuationSupervisor:
         owner_snapshot: OwnerSnapshot | None = None
         verified_owner: str | None = None
         goal_activation = False
+        blocked_goal_chat = False
         watch_goal = False
+        desktop_active = False
         key = sha256(ticket.thread_id.encode()).hexdigest()
         task = asyncio.current_task()
         loop = asyncio.get_running_loop()
 
         async def latest_turn(*, wait: bool = False, observe: bool = False) -> dict:
-            nonlocal owner_snapshot, verified_owner
+            nonlocal owner_snapshot, verified_owner, desktop_active
             if ticket.owner_id:
                 if not await self.ide_enabled():
                     raise AppServerError("IDE continuation is disabled.")
@@ -724,9 +776,18 @@ class ContinuationSupervisor:
                 return await self.native.manual_switch_turn(ticket.thread_id, wait=wait)
             if ticket.resume_running_turn or not goal_activation:
                 if not ticket.resume_running_turn and not observe:
-                    await self.native.check_message_target(ticket.thread_id, wait=wait)
-                stored = await adapter.latest_turn(ticket.thread_id)
+                    desktop_active = (
+                        await self.native.check_message_target(ticket.thread_id, wait=wait)
+                        == "active"
+                    )
+                stored = (
+                    await adapter.observed_turn(ticket.thread_id)
+                    if desktop_active
+                    else await adapter.latest_turn(ticket.thread_id)
+                )
                 if not stored:
+                    if desktop_active:
+                        raise ConnectionNotReadyError("The active Desktop turn is not yet visible.")
                     raise AppServerError("The conversation has no verifiable continuation turn.")
                 # A delivery receipt can precede publication of the new turn.
                 # Avoid loading the oversized source while it is still the latest.
@@ -743,21 +804,30 @@ class ContinuationSupervisor:
                 raise AppServerError("The conversation has no verifiable continuation turn.")
             return native_turn
 
-        async def observe_manual_turn(turn: dict, goal: GoalInfo | None) -> bool:
+        async def observe_desktop_turn(turn: dict, goal: GoalInfo | None) -> bool:
+            status = normalize_turn_status(turn.get("status"))
             if (
-                not ticket.resume_running_turn
-                or ticket.owner_id
+                ticket.owner_id
                 or goal_activation
                 or goal is None
-                or goal.present
-                or goal_signature(goal) != ticket.goal_signature
-                or turn.get("status") not in {"inProgress", "completed"}
+                or (goal.present and not (blocked_goal_chat and goal.status == "blocked"))
+                or goal_signature(goal, include_blocked=blocked_goal_chat) != ticket.goal_signature
+                or status not in {"inProgress", "completed"}
                 or turn.get("error")
+                or (
+                    not ticket.resume_running_turn
+                    and (
+                        not turn.get("id")
+                        or turn["id"] == ticket.turn_id
+                        or desktop_active != (status == "inProgress")
+                    )
+                )
             ):
                 return False
-            # Desktop can resume under a new turn ID. Observe it without claiming a send.
-            await self.tracker.observe(ticket.owner_key or "", ticket.thread_id, turn, goal)
-            state = "running" if turn["status"] == "inProgress" else "completed"
+            await self.tracker.observe(
+                ticket.owner_key or "", ticket.thread_id, {**turn, "status": status}, goal
+            )
+            state = "running" if status == "inProgress" else "completed"
             await self.report(ticket.thread_id, state, "desktop_activity")
             bus.publish("work.observed")
             return True
@@ -780,15 +850,39 @@ class ContinuationSupervisor:
             )
             locks.enter_context(self._account_session())
             await adapter.start()
-            if not await self.enabled() or not await self._local_allows(ticket.thread_id):
-                await self.report(ticket.thread_id, "skipped", "checkpoint")
+            if not await self.enabled():
+                await self.report(ticket.thread_id, "skipped", "disabled")
                 return
             stage = "account"
             if not await self._account_matches(adapter, ticket):
                 raise AppServerError("The active account changed before Desktop continuation.")
             stage = "ide" if ticket.owner_id else "desktop"
             goal = await adapter.get_goal(ticket.thread_id)
-            goal_activation = bool(not ticket.owner_id and goal and goal.present)
+            blocked_goal_chat = bool(
+                not ticket.owner_id
+                and goal
+                and goal.present
+                and goal.status == "blocked"
+                and goal_signature(goal, include_blocked=True) == ticket.goal_signature
+            )
+            if not await self._local_allows(ticket.thread_id, blocked_goal_chat=blocked_goal_chat):
+                await self.report(ticket.thread_id, "skipped", "checkpoint")
+                return
+            if ticket.resume_running_turn and goal is None:
+                raise ConnectionNotReadyError("Could not verify the goal after Desktop restart.")
+            if (
+                not ticket.owner_id
+                and ticket.resume_running_turn
+                and goal is not None
+                and goal.present
+                and goal.status == "blocked"
+                and goal_signature(goal) == ticket.goal_signature
+            ):
+                await self.report(ticket.thread_id, "needs_user", "goal_blocked")
+                return
+            goal_activation = bool(
+                not ticket.owner_id and goal and goal.present and not blocked_goal_chat
+            )
             if goal_activation and await self.goal_observer.state(ticket):
                 watch_goal = True
                 return
@@ -801,8 +895,10 @@ class ContinuationSupervisor:
             latest = await latest_turn(wait=True)
             stage = "verification"
             goal = await adapter.get_goal(ticket.thread_id)
-            if await observe_manual_turn(latest, goal):
+            if await observe_desktop_turn(latest, goal):
                 return
+            if desktop_active:
+                raise ConnectionNotReadyError("The active Desktop turn is not yet verified.")
             if (
                 normalize_turn_status(latest.get("status")) == "inProgress"
                 and goal is not None
@@ -823,7 +919,9 @@ class ContinuationSupervisor:
                 await self.report(ticket.thread_id, "running", "observation")
                 bus.publish("work.observed")
                 return
-            if not matches_desktop_interruption(ticket, latest, goal):
+            if not matches_desktop_interruption(
+                ticket, latest, goal, blocked_goal_chat=blocked_goal_chat
+            ):
                 raise AppServerError("The Desktop interruption or goal changed.")
             if ticket.owner_id and await SettingsRepository().get("ide_refresh", "false") == "true":
                 stage = "ide_refresh"
@@ -855,23 +953,42 @@ class ContinuationSupervisor:
                     raise AppServerError("The IDE conversation changed during refresh.")
             # Re-read just before the durable claim; never steer a known running turn.
             current = await latest_turn()
-            if current.get("id") != ticket.turn_id or normalize_turn_status(
-                current.get("status")
-            ) != normalize_turn_status(latest.get("status")):
+            if (
+                desktop_active
+                or current.get("id") != ticket.turn_id
+                or normalize_turn_status(current.get("status"))
+                != normalize_turn_status(latest.get("status"))
+            ):
                 if (
-                    ticket.resume_running_turn
+                    not ticket.owner_id
                     and not goal_activation
-                    and await observe_manual_turn(current, await adapter.get_goal(ticket.thread_id))
+                    and await observe_desktop_turn(
+                        current, await adapter.get_goal(ticket.thread_id)
+                    )
                 ):
                     return
+                if desktop_active:
+                    raise ConnectionNotReadyError("The active Desktop turn is not yet verified.")
                 raise AppServerError("The Desktop conversation is no longer idle.")
-            if not await self.enabled() or not await self._local_allows(ticket.thread_id):
+            if not await self.enabled() or not await self._local_allows(
+                ticket.thread_id, blocked_goal_chat=blocked_goal_chat
+            ):
                 return
             if not await self._account_matches(adapter, ticket):
                 raise AppServerError("The account changed during Desktop verification.")
             final_goal = await adapter.get_goal(ticket.thread_id)
-            if final_goal is None or not matches_desktop_interruption(ticket, current, final_goal):
+            if final_goal is None or not matches_desktop_interruption(
+                ticket, current, final_goal, blocked_goal_chat=blocked_goal_chat
+            ):
                 raise AppServerError("The goal changed during Desktop verification.")
+            if (
+                blocked_goal_chat
+                and not ticket.resume_running_turn
+                and not await is_blocked_goal_chat_at_quota_limit(
+                    adapter, ticket.thread_id, current, final_goal
+                )
+            ):
+                raise AppServerError("The interrupted Desktop chat turn could not be verified.")
             if final_goal.status == "usageLimited":
                 await adapter.reactivate_usage_limited_goal(ticket.thread_id, final_goal)
                 final_goal = await adapter.get_goal(ticket.thread_id)
@@ -941,14 +1058,16 @@ class ContinuationSupervisor:
             stage = "execution"
             if ticket.owner_id and owner_snapshot:
                 await self.ide.send(ticket.thread_id, owner_snapshot, message_id)
-            elif final_goal.present:
+            elif goal_activation:
                 from codex_account_manager.platform.windows import open_conversation
 
                 stage = "goal_activation"
                 await finish_cleanup(asyncio.to_thread(open_conversation, ticket.thread_id))
+            elif blocked_goal_chat:
+                await self.native.send(ticket.thread_id, ticket.turn_id, preserve_blocked_goal=True)
             else:
                 await self.native.send(ticket.thread_id, ticket.turn_id)
-            goal_opened = final_goal.present and not ticket.owner_id
+            goal_opened = goal_activation
             if goal_opened:
                 await self.goal_observer.opened(ticket)
             else:
@@ -1024,8 +1143,10 @@ class ContinuationSupervisor:
                 not claimed
                 and not ticket.owner_id
                 and stage in {"connection", "desktop", "verification"}
-                and isinstance(exc, AppServerError)
-                and "native channel" in str(exc).casefold()
+                and (
+                    isinstance(exc, NativeOperationRejectedError)
+                    or (isinstance(exc, AppServerError) and "native channel" in str(exc).casefold())
+                )
             ):
                 raise ConnectionNotReadyError("Codex Desktop native channel is not ready.") from exc
             if isinstance(exc, AppServerError) and re.search(r"\b401\b", str(exc)):

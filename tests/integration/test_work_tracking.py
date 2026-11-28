@@ -1,6 +1,8 @@
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from codex_account_manager.adapters.interfaces import GoalInfo
 from codex_account_manager.continuity.service import ContinuityService
 from codex_account_manager.continuity.tracking import WorkTracker
@@ -110,6 +112,40 @@ async def test_expired_continuation_is_not_presented_as_queued(migrated_db, monk
     assert (await tracker.visible())[0].continuation_pending
     monkeypatch.setattr(module.time, "time", lambda: 1600)
     assert not (await tracker.visible())[0].continuation_pending
+
+
+@pytest.mark.parametrize("pending_age", [60, 600])
+async def test_refresh_preserves_interrupted_desktop_work_while_queued(
+    migrated_db, monkeypatch, pending_age
+):
+    import codex_account_manager.continuity.tracking as module
+    from codex_account_manager.continuity.automation import (
+        ContinuationSupervisor,
+        ContinuationTicket,
+    )
+
+    monkeypatch.setattr(module.time, "time", lambda: 1000)
+    tracker = WorkTracker()
+    source = account_identity("old-account").fingerprint
+    target = account_identity("new-account").fingerprint
+    goal = GoalInfo("thread", None, None, False)
+    turn = {"id": "turn", "status": "inProgress"}
+    await tracker.observe(source, "thread", turn, goal)
+    await ContinuationSupervisor().save_pending(
+        [ContinuationTicket("thread", "turn", "new-account", desktop=True, owner_key=target)]
+    )
+    await tracker.unverified(["thread"])
+    await tracker.await_desktop(None, target, ["thread"])
+
+    monkeypatch.setattr(module.time, "time", lambda: 1000 + pending_age)
+    await tracker.observe(target, "thread", {**turn, "status": "interrupted"}, goal)
+    jobs = await tracker.visible()
+    if pending_age == 600:
+        assert jobs == []
+    else:
+        assert len(jobs) == 1
+        assert jobs[0].turn_status == "awaitingDesktop"
+        assert not jobs[0].verified and jobs[0].continuation_pending
 
 
 async def test_verified_only_excludes_expired_observations(migrated_db, monkeypatch):

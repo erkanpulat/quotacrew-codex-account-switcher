@@ -54,7 +54,7 @@ def collect_notices(root: Path, extras: tuple[str, ...] = ("gui",)) -> Path:
     sections.append(
         f"Python {sys.version.split()[0]}\n{python_license.read_text(encoding='utf-8')}"
     )
-    output = root / "build" / "binary-notices" / "LICENSES.txt"
+    output = root / "build" / "binary-notices" / "-".join(extras) / "LICENSES.txt"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(sections), encoding="utf-8")
     return output

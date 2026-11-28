@@ -56,6 +56,12 @@ CONTINUE_PROMPT = (
     "Do not redo completed work. If the work is complete or needs user input, "
     "report that and stop."
 )
+CONTINUE_CHAT_PROMPT = (
+    "Continue the unfinished work from the previous chat request. "
+    "Leave the blocked Codex goal and its status unchanged. "
+    "Follow the existing instructions and permissions. "
+    "If the chat work is complete or needs user input, report that and stop."
+)
 
 
 def decode_result(response: dict, request_id: str) -> dict:
@@ -191,9 +197,19 @@ class NativeDesktop:
     def __init__(self) -> None:
         self._exchange_lock = asyncio.Lock()
 
-    async def call(self, thread_id: str, source_turn_id: str, *, send: bool = False) -> dict:
+    async def call(
+        self,
+        thread_id: str,
+        source_turn_id: str,
+        *,
+        send: bool = False,
+        preserve_blocked_goal: bool = False,
+    ) -> dict:
         arguments = (
-            {"threadId": thread_id, "prompt": CONTINUE_PROMPT}
+            {
+                "threadId": thread_id,
+                "prompt": CONTINUE_CHAT_PROMPT if preserve_blocked_goal else CONTINUE_PROMPT,
+            }
             if send
             else {
                 "threadId": thread_id,
@@ -287,10 +303,10 @@ class NativeDesktop:
                 await asyncio.sleep(0.75 * (2**attempt))
         raise ConnectionNotReadyError("Codex Desktop app channel is not ready.")
 
-    async def check_message_target(self, thread_id: str, *, wait: bool = False) -> None:
-        """Check the local target before the caller verifies the failed quota turn."""
+    async def check_message_target(self, thread_id: str, *, wait: bool = False) -> str:
+        """Verify a local Desktop target and return its activity without loading history."""
 
-        async def check() -> None:
+        async def check() -> str:
             data = await self._call(
                 thread_id,
                 "account-manager-observation",
@@ -307,20 +323,22 @@ class NativeDesktop:
             ):
                 raise AppServerError("Desktop conversation identity could not be verified.")
             status = thread.get("status")
-            if (
-                not isinstance(status, dict)
-                or status.get("type") not in ("idle", "notLoaded")
-                or status.get("activeFlags", []) != []
-            ):
-                raise AppServerError("Desktop conversation activity prevents continuation.")
+            if isinstance(status, dict):
+                activity = status.get("type")
+                if (
+                    isinstance(activity, str)
+                    and activity in ("active", "idle", "notLoaded")
+                    and status.get("activeFlags", None if activity == "active" else []) == []
+                ):
+                    return activity
+            raise AppServerError("Desktop conversation activity prevents continuation.")
 
         if wait:
-            await self._wait_for_read(check, 20.0)
-        else:
-            try:
-                await check()
-            except (NativeOperationRejectedError, OSError) as exc:
-                raise ConnectionNotReadyError("Desktop conversation state is unavailable.") from exc
+            return await self._wait_for_read(check, 20.0)
+        try:
+            return await check()
+        except OSError as exc:
+            raise ConnectionNotReadyError("Desktop conversation state is unavailable.") from exc
 
     async def wait_latest_turn(self, thread_id: str, timeout: float = 20.0) -> dict:
         """Allow Desktop to initialize after restart; retry only read operations."""
@@ -361,13 +379,20 @@ class NativeDesktop:
                 last_failure or exc
             )
 
-    async def send(self, thread_id: str, source_turn_id: str) -> dict:
+    async def send(
+        self, thread_id: str, source_turn_id: str, *, preserve_blocked_goal: bool = False
+    ) -> dict:
         # A restarted Desktop can expose its process before its app-tools window
         # is ready. Retry only that explicit pre-delivery condition; other
         # failures remain terminal and are never replayed.
         for attempt in range(3):
             try:
-                result = await self.call(thread_id, source_turn_id, send=True)
+                result = await self.call(
+                    thread_id,
+                    source_turn_id,
+                    send=True,
+                    preserve_blocked_goal=preserve_blocked_goal,
+                )
                 break
             except ConnectionNotReadyError:
                 if attempt == 2:

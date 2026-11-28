@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 (2026-11-28)
+
+- Improve Desktop chat continuation after account switches, including chats with a blocked goal.
+- Keep queued chats visible in Jobs and clear connection warnings when a chat resumes.
+
 ## 0.5.1 (2026-11-24)
 
 - Improved Desktop chat continuation after manual and quota-triggered account switches, including retry notices and running-job counts.

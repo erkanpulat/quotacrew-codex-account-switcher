@@ -88,7 +88,7 @@ class MainWindow(QMainWindow):
         self._running_work = 0
         self._unverified_work = 0
         self._work_snapshot: frozenset[tuple] = frozenset()
-        self._continuation_issues: dict[str, tuple[str, str]] = {}
+        self._continuation_issues: dict[str, tuple[str, str, float]] = {}
         self._dismissed_continuation_issues: dict[str, str] = {}
         self.runner.failed.connect(self._operation_failed)
         self._bridge = _EventBridge(self)
@@ -181,6 +181,7 @@ class MainWindow(QMainWindow):
         notice_layout = QHBoxLayout(self.notice)
         notice_layout.setContentsMargins(20, 12, 20, 12)
         self.notice_text = label("", "Body")
+        self.notice_text.setTextFormat(Qt.TextFormat.PlainText)
         self.notice_text.setWordWrap(True)
         notice_layout.addWidget(self.notice_text, 1)
         details = QPushButton(tr("Diagnostics"))
@@ -386,6 +387,22 @@ class MainWindow(QMainWindow):
         self.dashboard.refresh_work()
 
     def _work_changed(self, running: int, unverified: int) -> None:
+        resolved = False
+        for work in self.conversations._tracked:
+            issue = self._continuation_issues.get(work.thread_id)
+            if (
+                issue
+                and issue[0] == "waiting_connection"
+                and work.verified
+                and work.turn_status == "inProgress"
+                and not work.continuation_pending
+                and work.observed_at >= issue[2]
+            ):
+                del self._continuation_issues[work.thread_id]
+                self._dismissed_continuation_issues.pop(work.thread_id, None)
+                resolved = True
+        if resolved and not self._notice_timer.isActive() and not self._show_continuation_issues():
+            self.notice.hide()
         snapshot = frozenset(
             (
                 w.thread_id,
@@ -791,7 +808,7 @@ class MainWindow(QMainWindow):
 
     def _dismiss_notice(self) -> None:
         self._dismissed_continuation_issues.update(
-            (key, text) for key, (_, text) in self._continuation_issues.items()
+            (key, issue[1]) for key, issue in self._continuation_issues.items()
         )
         self._dismissed_continuation_issues[""] = self.notice_text.text()
         self.notice.hide()
@@ -820,7 +837,7 @@ class MainWindow(QMainWindow):
         self._notice_timer.stop()
         if len(visible) == 1:
             message = visible[0][1]
-        elif all(state == "waiting_connection" for state, _ in visible):
+        elif all(issue[0] == "waiting_connection" for issue in visible):
             message = tr(
                 "Waiting to reconnect {count} conversations. QuotaCrew retries automatically while monitoring is on.",
                 count=len(visible),
@@ -887,8 +904,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("Account switched successfully."), 4500)
             self.dashboard.refresh()
             if self._continuation_issues:
-                for thread_id, (state, _) in list(self._continuation_issues.items()):
-                    if state != "waiting_shared":
+                for thread_id, issue in list(self._continuation_issues.items()):
+                    if issue[0] != "waiting_shared":
                         continue
                     self._continuation_issues.pop(thread_id, None)
                 if not self._show_continuation_issues():
@@ -950,9 +967,11 @@ class MainWindow(QMainWindow):
                 message = tr(
                     "Automatic continuation could not be verified. This does not mean your account quota is exhausted. See Jobs for details."
                 )
-            if event.payload.get("stage") and event.payload["stage"] != "desktop_activity":
-                message += " " + continuation_detail(event.payload)
-            self.statusBar().showMessage(message)
+            stage = event.payload.get("stage")
+            if stage and stage != "desktop_activity":
+                detail = continuation_detail(event.payload)
+                message = detail if stage == "goal_blocked" else f"{message}\n{detail}"
+            self.statusBar().showMessage(message.replace("\n", " "))
             thread_id = event.payload.get("thread_id")
             needs_attention = event.payload.get("state") in {
                 "needs_user",
@@ -962,7 +981,11 @@ class MainWindow(QMainWindow):
             }
             if thread_id:
                 if needs_attention:
-                    self._continuation_issues[thread_id] = (event.payload["state"], message)
+                    self._continuation_issues[thread_id] = (
+                        event.payload["state"],
+                        message,
+                        event.at.timestamp(),
+                    )
                 else:
                     self._continuation_issues.pop(thread_id, None)
                     self._dismissed_continuation_issues.pop(thread_id, None)

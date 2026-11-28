@@ -15,6 +15,7 @@ from codex_account_manager.core.errors import (
     NativeOperationRejectedError,
 )
 from codex_account_manager.storage.database import connect
+from codex_account_manager.storage.repositories import EventRepository
 from tests.fakes import ExecutionServer, account_identity
 
 REAL_EXCHANGE = native._exchange
@@ -47,7 +48,10 @@ def test_native_snapshot_rejects_wrong_thread_or_host(change):
         native.read_snapshot(data, "thread")
 
 
-async def test_native_send_preserves_model_permissions_and_uses_target_context(monkeypatch):
+@pytest.mark.parametrize("preserve_blocked_goal", [False, True])
+async def test_native_send_preserves_model_permissions_and_uses_target_context(
+    monkeypatch, preserve_blocked_goal
+):
     seen = []
 
     def exchange(payload, cancelled, timeout):
@@ -57,12 +61,16 @@ async def test_native_send_preserves_model_permissions_and_uses_target_context(m
         return result
 
     monkeypatch.setattr(native, "_exchange", exchange)
-    await native.NativeDesktop().send("thread", "turn")
+    await native.NativeDesktop().send("thread", "turn", preserve_blocked_goal=preserve_blocked_goal)
     params = seen[0]["params"]
     assert params["tool"] == "send_message_to_thread"
     assert params["threadId"] == "thread" and params["turnId"] == "turn"
     assert set(params["arguments"]) == {"threadId", "prompt"}
-    assert "budget" in params["arguments"]["prompt"]
+    assert (
+        "Leave the blocked Codex goal and its status unchanged."
+        if preserve_blocked_goal
+        else "budget"
+    ) in params["arguments"]["prompt"]
 
 
 async def test_delivery_has_time_for_desktop_history_loading(monkeypatch):
@@ -159,6 +167,8 @@ async def test_native_activity_rejects_unverified_identity(fault):
         {"hostId": "remote"},
         {"status": {"type": "idle", "activeFlags": ["waitingOnApproval"]}},
         {"status": {"type": "notLoaded", "activeFlags": ["waitingOnApproval"]}},
+        {"status": {"type": "active", "activeFlags": ["waitingOnApproval"]}},
+        {"status": {"type": "active"}},
         {"status": {"type": "systemError"}},
         {"status": None},
     ],
@@ -214,7 +224,10 @@ async def test_large_interrupted_turn_uses_live_metadata_before_sending(
                 "id": "thread",
                 "kind": "codex",
                 "hostId": "local",
-                "status": {"type": "notLoaded" if len(requests) == 2 else activity},
+                "status": {
+                    "type": "notLoaded" if len(requests) == 2 else activity,
+                    "activeFlags": [],
+                },
             }
             if len(requests) == 1:
                 return {
@@ -246,7 +259,11 @@ async def test_large_interrupted_turn_uses_live_metadata_before_sending(
 
     monkeypatch.setattr(native, "_exchange", exchange)
     supervisor.native = native.NativeDesktop()
-    await supervisor.run(ticket)
+    if activity == "active":
+        with pytest.raises(ConnectionNotReadyError):
+            await supervisor.run(ticket)
+    else:
+        await supervisor.run(ticket)
     assert requests[:3] == [("read_thread", False)] * 3
     assert sent == (activity in {"idle", "notLoaded"})
     if sent:
@@ -254,6 +271,50 @@ async def test_large_interrupted_turn_uses_live_metadata_before_sending(
     async with connect() as db:
         rows = await (await db.execute("SELECT status FROM continuation_attempts")).fetchall()
     assert rows == ([("submitted",)] if sent else [])
+
+
+@pytest.mark.parametrize("resumed_before_first_read", [False, True])
+@pytest.mark.parametrize("turn_status", ["inProgress", "completed"])
+async def test_quota_continuation_observes_new_desktop_turn_without_sending(
+    migrated_db, resumed_before_first_read, turn_status
+):
+    supervisor, server, source, ticket = setup_native()
+    client = supervisor.native = native.NativeDesktop()
+    client.send = AsyncMock()
+    resumed = {"id": "new-turn", "status": turn_status}
+    activity = "active" if turn_status == "inProgress" else "idle"
+    states = [activity] if resumed_before_first_read else ["idle", activity]
+    client._call = AsyncMock(
+        side_effect=[
+            {
+                "schemaVersion": 1,
+                "thread": {
+                    "id": "thread",
+                    "hostId": "local",
+                    "kind": "codex",
+                    "status": {"type": state, "activeFlags": []},
+                },
+            }
+            for state in states
+        ]
+    )
+    server.latest_turn = AsyncMock(
+        side_effect=[resumed] if resumed_before_first_read else [source, resumed]
+    )
+    await supervisor.run(ticket)
+
+    client.send.assert_not_awaited()
+    rows = await supervisor.tracker.visible()
+    assert [row.turn_id for row in rows] == ([resumed["id"]] if turn_status == "inProgress" else [])
+    history = await EventRepository().continuation_history("thread")
+    assert [item["payload"] for item in history] == [
+        {
+            "state": "running" if turn_status == "inProgress" else "completed",
+            "stage": "desktop_activity",
+        }
+    ]
+    async with connect() as db:
+        assert not await (await db.execute("SELECT * FROM continuation_attempts")).fetchall()
 
 
 @pytest.mark.parametrize(
@@ -352,6 +413,81 @@ def setup_native():
         owner_key=account_identity("acc-1").fingerprint,
     )
     return supervisor, server, source, ticket
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "composer",
+        "goal",
+        "already_running",
+        "changed_goal",
+        "paused",
+        "cleared",
+        "budget",
+        "pause_before_send",
+    ],
+)
+async def test_blocked_goal_does_not_own_a_quota_interrupted_chat(migrated_db, monkeypatch, mode):
+    from codex_account_manager.core.errors import DesktopContinuationRequired
+    from codex_account_manager.domain.models import GoalCheckpoint
+    from codex_account_manager.domain.states import GoalState
+    from codex_account_manager.platform import windows
+
+    supervisor, server, source, base = setup_native()
+    server.native = GoalInfo("thread", "unfinished goal", "blocked", True)
+    checkpoint = GoalCheckpoint(
+        thread_id="thread",
+        objective="unfinished goal",
+        local_status=GoalState.PAUSED if mode == "paused" else GoalState.BLOCKED,
+        native_goal_status="budgetLimited" if mode == "budget" else "blocked",
+        user_cleared=mode == "cleared",
+    )
+    supervisor.goals.get = AsyncMock(return_value=checkpoint)
+    server.require_headless_compatible = AsyncMock(
+        side_effect=DesktopContinuationRequired("Desktop owns this chat")
+    )
+    server.is_desktop_thread = AsyncMock(return_value=True)
+    server.verified_stored_turn = AsyncMock(return_value=source)
+    server.is_chat_turn = AsyncMock(return_value=mode != "goal")
+    open_chat = AsyncMock()
+    monkeypatch.setattr(windows, "open_conversation", open_chat)
+    prepared = await supervisor.prepare("thread")
+    if mode in {"goal", "paused", "cleared", "budget"}:
+        assert prepared is None
+        supervisor.native.send.assert_not_awaited()
+        return
+    assert prepared is not None
+    ticket = replace(prepared, account_id=base.account_id, owner_key=base.owner_key)
+    running = {"id": "new-turn", "status": "inProgress"}
+    if mode == "already_running":
+        server.latest_turn = AsyncMock(return_value=running)
+        supervisor.native.check_message_target.return_value = "active"
+    elif mode == "changed_goal":
+        blocked = server.native
+        server.get_goal = AsyncMock(
+            side_effect=[blocked, blocked, replace(blocked, status="active")]
+        )
+    else:
+        server.latest_turn = AsyncMock(side_effect=[source, source, running])
+        supervisor.native.latest_turn.return_value = running
+    if mode == "pause_before_send":
+        supervisor.goals.get.side_effect = [
+            checkpoint,
+            checkpoint.model_copy(update={"local_status": GoalState.PAUSED}),
+        ]
+    await supervisor.run(ticket)
+    open_chat.assert_not_called()
+    if mode == "composer":
+        supervisor.native.send.assert_awaited_once_with(
+            "thread", "last", preserve_blocked_goal=True
+        )
+        assert server.is_chat_turn.await_count == 2
+    else:
+        supervisor.native.send.assert_not_awaited()
+    if mode in {"composer", "already_running"}:
+        assert (await supervisor.tracker.visible())[0].turn_id == "new-turn"
+    assert not server.reactivations and not server.set_goal_calls
 
 
 async def test_verified_lifecycle_does_not_require_native_history_loading():
@@ -458,6 +594,40 @@ async def test_generic_send_rejection_is_not_replayed():
     with pytest.raises(NativeOperationRejectedError):
         await client.send("thread", "last")
     assert client.call.await_count == 1
+
+
+async def test_goal_read_rejection_keeps_pending_until_desktop_is_ready(migrated_db, monkeypatch):
+    from codex_account_manager.platform import windows
+
+    supervisor, server, _, ticket = setup_native()
+    server.native = GoalInfo("thread", "finish", "active", True, 2000, 100)
+    ticket = replace(ticket, goal_signature=goal_signature(server.native))
+    supervisor.native.thread_status.side_effect = [
+        NativeOperationRejectedError("not ready"),
+        "active",
+    ]
+    opened = []
+    monkeypatch.setattr(windows, "open_conversation", opened.append)
+    await supervisor.save_pending([ticket])
+    supervisor.launch_batch([ticket])
+    await asyncio.gather(*tuple(supervisor.tasks))
+
+    async with connect() as db:
+        assert await (
+            await db.execute("SELECT thread_id FROM pending_continuations")
+        ).fetchall() == [("thread",)]
+    await supervisor.recover_pending(ticket.owner_key)
+    await asyncio.gather(*tuple(supervisor.tasks))
+    history = await EventRepository().continuation_history("thread")
+    assert [item["payload"]["state"] for item in reversed(history)] == [
+        "waiting_connection",
+        "running",
+    ]
+    assert not opened
+    supervisor.native.send.assert_not_awaited()
+    async with connect() as db:
+        assert not await (await db.execute("SELECT * FROM pending_continuations")).fetchall()
+        assert not await (await db.execute("SELECT * FROM continuation_attempts")).fetchall()
 
 
 @pytest.mark.parametrize("old_status", [None, "history_too_large", "uncertain"])

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from codex_account_manager.codex.turn_activity import read_turn_activity
+from codex_account_manager.codex.turn_activity import is_chat_turn, read_turn_activity
 
 
 def event(kind, turn="turn"):
@@ -16,6 +16,39 @@ def rollout(tmp_path):
     folder = tmp_path / "sessions"
     folder.mkdir()
     return folder / "rollout.jsonl"
+
+
+@pytest.mark.parametrize("trigger", ["composer", "goal", None])
+def test_only_latest_top_level_composer_turn_is_verified(rollout, tmp_path, trigger):
+    started = json.loads(event("task_started"))
+    if trigger is not None:
+        started["payload"]["turn_attribution"] = {
+            "turn_trigger": trigger,
+            "turn_id": "turn",
+            "root_turn_id": "turn",
+            "parent_turn_id": None,
+        }
+    rollout.write_text(json.dumps(started) + "\n" + event("task_complete"))
+    assert is_chat_turn(str(rollout), tmp_path, "turn") == (trigger == "composer")
+    with rollout.open("a") as stream:
+        stream.write(event("task_started", "new"))
+    assert not is_chat_turn(str(rollout), tmp_path, "turn")
+
+
+@pytest.mark.parametrize("origin", ["composer", "goal", None])
+def test_repeated_recovery_requires_a_chat_origin(rollout, tmp_path, origin):
+    events = []
+    for index, trigger in enumerate([origin, "resume_interrupted_task", "resume_interrupted_task"]):
+        if trigger is None:
+            continue
+        tid = str(index)
+        started = json.loads(event("task_started", tid))
+        started["payload"]["turn_attribution"] = dict(
+            turn_id=tid, root_turn_id=tid, parent_turn_id=None, turn_trigger=trigger
+        )
+        events.append(json.dumps(started) + "\n")
+    rollout.write_text("".join(events))
+    assert is_chat_turn(str(rollout), tmp_path, "2") == (origin == "composer")
 
 
 def test_running_turn_is_read_from_lifecycle_without_returning_content(rollout, tmp_path):

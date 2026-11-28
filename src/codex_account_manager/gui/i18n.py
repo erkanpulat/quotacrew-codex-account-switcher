@@ -344,7 +344,7 @@ TR = {
     "Conversation owner is busy, awaiting approval, or its goal changed": "Konuşma bağlantısı meşgul, onay bekliyor veya hedef değişmiş",
     "Preparing continuation before account switching": "Hesap geçişinden önce devam hazırlığı",
     "Observing the submitted continuation": "Gönderilen devam isteğinin sonucunu izleme",
-    "Continuation result: {state}. Stage: {stage}.": "Devam sonucu: {state}. Aşama: {stage}.",
+    "Continuation result: {state}\nStage: {stage}": "Devam sonucu: {state}\nAşama: {stage}",
     "Shutdown condition": "Kapatma koşulu",
     "Paused": "Duraklatıldı",
     "Add an account to open Codex sign-in automatically. Use each row's actions to manage saved accounts.": "Hesap eklediğinizde Codex girişi otomatik açılır. Kayıtlı hesapları satır menüsünden yönetin.",
@@ -506,7 +506,7 @@ TR = {
     "Could not verify {count} jobs. Examples: {jobs}. Shutdown is waiting; check these jobs in Codex.": "{count} işin durumu doğrulanamadı. Örnekler: {jobs}. Kapatma bekliyor; bu işleri Codex'te kontrol edin.",
     "{count} accounts still have usable quota. Shutdown is waiting.": "{count} hesapta kullanılabilir kota var. Kapatma bekliyor.",
     "Not all accounts are confirmed quota-limited. Check Accounts for unverified or outdated information.": "Tüm hesapların kota nedeniyle kullanılamadığı doğrulanamadı. Hesaplarım bölümünde doğrulanmamış veya güncel olmayan bilgileri kontrol edin.",
-    "The selected goal is blocked. Open the conversation in Codex to review what it needs.": "Seçili hedef engellendiği için kapatma bekliyor. Gereken işlemi görmek için sohbeti Codex’te açın.",
+    "The selected goal is blocked. Open the conversation in Codex to review what it needs.": "Seçili hedef engellendi. Gereken işlemi görmek için sohbeti Codex’te açın.",
     "The selected goal is paused. Shutdown will wait for it to complete.": "Seçili hedef duraklatılmış. Kapatma için hedefin tamamlanması bekleniyor.",
     "The selected goal reached its usage limit. Shutdown will wait for it to resume and complete.": "Seçili hedef kullanım sınırına ulaştı. Kapatma için hedefin devam edip tamamlanması bekleniyor.",
     "The selected goal is still active. Shutdown will wait for it to complete.": "Seçili hedef hâlâ etkin. Kapatma için hedefin tamamlanması bekleniyor.",
@@ -1086,6 +1086,7 @@ def continuation_detail(payload: dict) -> str:
         "conversation": "Conversation loading",
         "verification": "Conversation state verification",
         "goal": "Goal state verification",
+        "goal_blocked": "The selected goal is blocked. Open the conversation in Codex to review what it needs.",
         "journal": "Continuation record",
         "execution": "Continuation request",
         "disabled": "Continuation disabled",
@@ -1111,7 +1112,7 @@ def continuation_detail(payload: dict) -> str:
         "desktop_submitted": "Continuation sent",
     }
     return tr(
-        "Continuation result: {state}. Stage: {stage}.",
+        "Continuation result: {state}\nStage: {stage}",
         state=tr(states.get(str(payload.get("state", "")), "Unknown")),
         stage=tr(stages.get(str(payload.get("stage", "")), "Unknown")),
     )

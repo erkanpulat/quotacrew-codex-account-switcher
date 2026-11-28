@@ -785,6 +785,23 @@ class CodexAppServer:
             raise AppServerError("Could not verify the live conversation state.")
         return {**turn, "status": state}
 
+    async def is_chat_turn(self, thread_id: str, turn_id: str) -> bool:
+        from codex_account_manager.codex.turn_activity import is_chat_turn
+
+        result = await self._request_with_discovery_retry(
+            "thread/read", {"threadId": thread_id, "includeTurns": False}
+        )
+        thread = result.get("thread")
+        if (
+            not isinstance(thread, dict)
+            or thread.get("id") != thread_id
+            or thread.get("source") != "vscode"
+            or thread.get("originator") != "Codex Desktop"
+            or not isinstance(thread.get("path"), str)
+        ):
+            return False
+        return await asyncio.to_thread(is_chat_turn, thread["path"], Path(self.codex_home), turn_id)
+
     async def verified_stored_turn(self, thread_id: str) -> dict | None:
         """Corroborate the latest persisted turn with bounded lifecycle metadata."""
         turn = await self.latest_turn(thread_id)

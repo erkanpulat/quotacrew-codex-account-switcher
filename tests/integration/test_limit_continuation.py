@@ -427,10 +427,17 @@ async def test_tracking_skips_unverified_conversations(migrated_db, monkeypatch)
     assert not await WorkTracker().limited(account_identity("acc-1").fingerprint)
 
 
-@pytest.mark.parametrize("desktop_owned", [False, True])
-async def test_continue_on_limit_carries_active_conversation(
-    migrated_db, monkeypatch, desktop_owned
-):
+@pytest.mark.parametrize("surface", ["cli", "desktop", "desktop_with_blocked_goal"])
+async def test_continue_on_limit_carries_active_conversation(migrated_db, monkeypatch, surface):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    desktop_owned = surface != "cli"
+    goal = (
+        GoalInfo("t-live", "Unfinished goal", "blocked", True)
+        if surface == "desktop_with_blocked_goal"
+        else None
+    )
     accounts = AccountService(app_server_factory=_factory("acc-2"))
     await _seed_two_profiles(migrated_db, accounts)
 
@@ -439,10 +446,12 @@ async def test_continue_on_limit_carries_active_conversation(
 
     import codex_account_manager.continuity.service as cs
 
-    # The shared-home adapter reports one active thread with no native goal.
+    thread = _thread("t-live", 999, preview="Refactor the parser")
+    if desktop_owned:
+        thread = replace(thread, source="vscode")
     fake = FakeAppServer(
         account_id="acc-2",
-        threads=[_thread("t-live", 999, preview="Refactor the parser")],
+        threads=[thread],
         turns={"t-live": _limited_turn()},
         goals={"t-live": None},
     )
@@ -461,14 +470,31 @@ async def test_continue_on_limit_carries_active_conversation(
             raise DesktopContinuationRequired("Continue in Desktop")
 
         fake.require_headless_compatible = desktop_only
-        from unittest.mock import AsyncMock
-
         fake.is_desktop_thread = AsyncMock(return_value=True)
+        fake.is_chat_turn = AsyncMock(return_value=True)
 
         service.automation.native.latest_turn = AsyncMock(return_value=_limited_turn())
     launched = []
     service.automation.launch_batch = launched.extend
-    await _observed_running("t-live", "acc-2")
+    if goal:
+        from codex_account_manager.continuity.tracking import goal_signature
+        from codex_account_manager.storage.database import connect
+
+        fake.get_goal = AsyncMock(return_value=goal)
+        await service.tracker.observe(
+            account_identity("acc-2").fingerprint,
+            "t-live",
+            {"id": "limited-turn", "status": "inProgress"},
+            goal,
+        )
+        async with connect() as db:
+            await db.execute(
+                "UPDATE observed_work SET goal_fingerprint=? WHERE thread_id=?",
+                (goal_signature(goal), "t-live"),
+            )
+            await db.commit()
+    else:
+        await _observed_running("t-live", "acc-2")
 
     result = await service.continue_on_limit("hesap2", transaction=tx)
 
@@ -852,7 +878,10 @@ async def test_two_desktop_handoffs_keep_goal_and_follow_new_account(migrated_db
 
 
 @pytest.mark.parametrize("resumes_on_launch", [False, True])
-@pytest.mark.parametrize("blocked_goal", [None, "paused", "unavailable", "idle", "late", "large"])
+@pytest.mark.parametrize(
+    "blocked_goal",
+    [None, "paused", "unavailable", "idle", "late", "large", "timeout", "blocked", "blocked_after"],
+)
 async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
     migrated_db, monkeypatch, resumes_on_launch, blocked_goal
 ):
@@ -883,6 +912,8 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
     }
     if blocked_goal == "paused":
         goals["goal-one"] = replace(goals["goal-one"], status="paused")
+    if blocked_goal == "blocked":
+        goals["goal-one"] = replace(goals["goal-one"], status="blocked")
 
     async def read_goal(tid):
         if tid == "goal-one" and blocked_goal == "unavailable":
@@ -900,6 +931,15 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
     monkeypatch.setattr(module, "CodexAppServer", lambda *_args, **_kwargs: fake)
     service = ContinuityService(accounts=accounts)
     service.automation.factory = lambda: fake
+    if blocked_goal in {"timeout", "blocked_after"}:
+        prepare = service.automation.prepare
+
+        async def prepare_with_timeout(tid, **kwargs):
+            if tid == "goal-one" and kwargs.get("capture_running"):
+                raise TimeoutError
+            return await prepare(tid, **kwargs)
+
+        monkeypatch.setattr(service.automation, "prepare", prepare_with_timeout)
     if blocked_goal in {"unavailable", "large"}:
         await service.tracker.observe(
             account_identity("acc-1").fingerprint,
@@ -941,7 +981,7 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
     )
 
     async def read_ordinary(tid, _source):
-        assert tid == "ordinary"
+        assert tid == "ordinary" or (tid == "goal-one" and blocked_goal == "blocked")
         turn = dict(fake._turns[tid])
         if fake.account_id == "acc-2" and not resumes_on_launch:
             turn["status"] = "interrupted"
@@ -956,8 +996,10 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
             "turns": [dict(turn)],
         }
 
-    async def send_ordinary(tid, source):
-        assert (tid, source, fake.account_id) == ("ordinary", "ordinary-turn", "acc-2")
+    async def send_ordinary(tid, source, *, preserve_blocked_goal=False):
+        assert tid == "ordinary" or (tid == "goal-one" and blocked_goal == "blocked")
+        assert preserve_blocked_goal == (tid == "goal-one")
+        assert (source, fake.account_id) == (tid + "-turn", "acc-2")
         fake._turns[tid] = {"id": "continued", "status": "inProgress"}
 
     service.automation.native.call = AsyncMock(side_effect=read_ordinary)
@@ -980,10 +1022,18 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
 
         def launch(self):
             super().launch()
+            if blocked_goal == "blocked_after":
+                goals["goal-one"] = replace(goals["goal-one"], status="blocked")
             if resumes_on_launch:
                 fake._turns["ordinary"] = {"id": "desktop-resumed", "status": "inProgress"}
                 for tid in goals:
-                    if tid != "goal-one" or blocked_goal in {None, "late", "large"}:
+                    if tid != "goal-one" or blocked_goal in {
+                        None,
+                        "late",
+                        "large",
+                        "timeout",
+                        "blocked",
+                    }:
                         fake._turns[tid]["status"] = "inProgress"
 
     store = FileCredentialStore(shared_home=migrated_db.shared_codex_home)
@@ -1022,12 +1072,18 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
     await asyncio.wait_for(
         asyncio.gather(*tuple(service.automation.goal_observer.tasks.values())), 5
     )
-    eligible = ["goal-one", "goal-two"] if blocked_goal in {None, "late", "large"} else ["goal-two"]
+    eligible = (
+        ["goal-one", "goal-two"]
+        if blocked_goal in {None, "late", "large", "timeout"}
+        else ["goal-two"]
+    )
     if blocked_goal == "late":
         eligible.append("late")
     assert sorted(opened) == ([] if resumes_on_launch else eligible)
     rows = {row.thread_id: row for row in await service.tracker.visible()}
-    assert service.automation.native.send.await_count == int(not resumes_on_launch)
+    assert service.automation.native.send.await_count == (
+        0 if resumes_on_launch else 1 + (blocked_goal == "blocked")
+    )
     assert rows["ordinary"].verified and rows["ordinary"].turn_status == "inProgress"
     assert rows["ordinary"].turn_id == ("desktop-resumed" if resumes_on_launch else "continued")
     events = await service.events.continuation_history("ordinary")
@@ -1037,8 +1093,15 @@ async def test_manual_switch_resumes_running_desktop_work_without_quota_error(
     for tid in eligible:
         assert rows[tid].verified and rows[tid].turn_status == "inProgress"
         assert not rows[tid].continuation_pending
-    if blocked_goal in {"paused", "unavailable", "idle"}:
+    if blocked_goal == "blocked":
+        assert rows["goal-one"].verified and rows["goal-one"].turn_status == "inProgress"
+        assert goals["goal-one"].status == "blocked"
+    if blocked_goal in {"paused", "unavailable", "idle", "blocked_after"}:
         assert not rows["goal-one"].verified
+    if blocked_goal == "blocked_after":
+        assert [
+            item["payload"] for item in await service.events.continuation_history("goal-one")
+        ] == [{"stage": "goal_blocked", "state": "needs_user"}]
     assert desktop.stopped == desktop.launched == 1
     assert not fake.resume_calls and not fake.set_goal_calls
 

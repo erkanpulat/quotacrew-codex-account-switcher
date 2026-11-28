@@ -334,6 +334,29 @@ def test_desktop_activity_refreshes_badge_after_an_older_snapshot(window, monkey
     assert not reads
 
 
+def test_fresh_tracking_resolves_only_its_own_connection_notice(window):
+    from dataclasses import replace
+
+    from codex_account_manager.continuity.tracking import ObservedWork
+    from codex_account_manager.core.events import Event
+
+    event = Event("continuation.status", {"thread_id": "a", "state": "waiting_connection"})
+    window._domain_event(event)
+    window._domain_event(Event(event.topic, {**event.payload, "thread_id": "b"}))
+    work = ObservedWork("a", "account", "inProgress", None, False, False, event.at.timestamp() + 1)
+    for pending in (
+        replace(work, observed_at=event.at.timestamp() - 1),
+        replace(work, verified=False),
+        replace(work, continuation_pending=True),
+    ):
+        window.conversations._render_tracking(([pending], {}))
+        assert set(window._continuation_issues) == {"a", "b"}
+    window.conversations._render_tracking(([work], {}))
+    assert set(window._continuation_issues) == {"b"}
+    window.conversations._render_tracking(([work, replace(work, thread_id="b")], {}))
+    assert window.notice.isHidden()
+
+
 def test_successful_work_does_not_hide_another_conversations_failure(window):
     from codex_account_manager.core.events import bus
 
@@ -345,6 +368,27 @@ def test_successful_work_does_not_hide_another_conversations_failure(window):
     assert "IDE" in window.notice_text.text()
     bus.publish("continuation.status", thread_id="ide", state="ide_submitted", stage="execution")
     assert window.notice.isHidden()
+
+
+def test_blocked_goal_notice_has_separate_result_and_stage(window):
+    from codex_account_manager.core.events import Event
+    from codex_account_manager.gui.i18n import set_language
+
+    try:
+        set_language("tr")
+        window._domain_event(
+            Event(
+                "continuation.status",
+                {"thread_id": "thread", "state": "needs_user", "stage": "goal_blocked"},
+            )
+        )
+        result, stage = window.notice_text.text().splitlines()
+        assert result.startswith("Devam sonucu:")
+        assert stage.startswith("Aşama: Seçili hedef engellendi.")
+        assert window.notice_text.text().count("sohbeti Codex’te açın") == 1
+        assert ".." not in window.notice_text.text()
+    finally:
+        set_language("en")
 
 
 def test_completed_switch_clears_only_shared_dependency_not_other_errors(window):
@@ -2045,7 +2089,7 @@ def test_error_notice_expires_and_duplicate_does_not_resurrect_it(window):
 
 def test_new_continuation_notice_is_not_expired_by_old_error_timer(window):
     window._operation_failed("technical failure")
-    window._continuation_issues["thread"] = ("needs_user", "Needs attention")
+    window._continuation_issues["thread"] = ("needs_user", "Needs attention", 0)
     assert window._show_continuation_issues()
     assert not window._notice_timer.isActive()
 

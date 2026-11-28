@@ -225,7 +225,7 @@ DE = {
     "Continuation queued for verification. Its result will appear in continuation details.": "Kontinuation wird für Überprüfung bereitgestellt. Das Ergebnis wird in den Kontinuierungsdetails angezeigt.",
     "Continuation record": "Fortsetzungsbereich",
     "Continuation request": "Fortsetzung anfordern",
-    "Continuation result: {state}. Stage: {stage}.": "Ergebnis der Fortsetzung: {state}. Stufe: {stage}.",
+    "Continuation result: {state}\nStage: {stage}": "Ergebnis der Fortsetzung: {state}\nStufe: {stage}",
     "Continuation sent": "Fortsetzung angefordert",
     "Continuation sent to Codex Desktop. The conversation stays in Desktop with its tools.": "Fortsetzung sendet zu Codex Desktop. Das Gespräch bleibt im Desktop mit seinen Tools.",
     "Continuation sent to the existing Codex owner. Work stays in the IDE or Desktop with its tools.": "Fortsetzung gesendet an den aktuellen Codex-Besitzer. Die Arbeit bleibt im IDE oder Desktop mit ihren Tools stehen.",

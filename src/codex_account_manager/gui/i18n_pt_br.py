@@ -265,7 +265,7 @@ PT_BR: dict[str, str] = {
     "Conversation owner is busy, awaiting approval, or its goal changed": "A instância da conversa está ocupada, aguarda aprovação ou teve o objetivo alterado",
     "Preparing continuation before account switching": "Preparando a retomada antes da troca de conta",
     "Observing the submitted continuation": "Observando a retomada enviada",
-    "Continuation result: {state}. Stage: {stage}.": "Resultado da retomada: {state}. Etapa: {stage}.",
+    "Continuation result: {state}\nStage: {stage}": "Resultado da retomada: {state}\nEtapa: {stage}",
     "Shutdown condition": "Condição de desligamento",
     "Paused": "Pausado",
     "Add an account to open Codex sign-in automatically. Use each row's actions to manage saved accounts.": "Adicione uma conta para abrir o login do Codex automaticamente. Use as ações de cada linha para gerenciar as contas salvas.",

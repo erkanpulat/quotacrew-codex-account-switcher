@@ -17,14 +17,18 @@ from codex_account_manager.codex.status import normalize_turn_status
 from codex_account_manager.continuity.automation import (
     ContinuationSupervisor,
     ContinuationTicket,
+    goal_allows_continuation,
     has_verified_limit_turn,
+    is_blocked_goal_chat_at_quota_limit,
 )
 from codex_account_manager.continuity.scan import ACTIVE_THREAD_STATES, ConversationScan
 from codex_account_manager.continuity.tracking import WorkTracker, goal_signature
 from codex_account_manager.core.errors import (
     AppServerError,
+    ConnectionNotReadyError,
     HandoffDeferredError,
     LocalResponseTooLargeError,
+    NativeOperationRejectedError,
     OwnerNotFoundError,
     SignInRequiredError,
 )
@@ -75,6 +79,7 @@ class ContinuityService:
         self._restart_independent: set[str] = set()
         self._unavailable_independent: set[str] = set()
         self._restart_blockers: set[str] = set()
+        self._running_desktop_goals: dict[str, ContinuationTicket] = {}
         self._turn_baselines: dict[str, tuple[str, str, str, int]] = {}
         self._scan = ConversationScan()
         self._observation_lock = asyncio.Lock()
@@ -136,6 +141,7 @@ class ContinuityService:
         self._restart_independent.clear()
         self._unavailable_independent.clear()
         self._restart_blockers.clear()
+        self._running_desktop_goals.clear()
 
         bus.publish("work.observation_status", state="checking")
         try:
@@ -271,7 +277,12 @@ class ContinuityService:
                             new_turn = False
                             if turn and goal is not None:
                                 previous = self._turn_baselines.get(thread_id)
-                                current = (owner_key, turn["id"], goal_signature(goal), generation)
+                                current = (
+                                    owner_key,
+                                    turn["id"],
+                                    goal_signature(goal, include_blocked=True),
+                                    generation,
+                                )
                                 new_turn = bool(
                                     previous
                                     and previous[0] == current[0]
@@ -280,15 +291,43 @@ class ContinuityService:
                                 )
                                 self._turn_baselines[thread_id] = current
 
+                            limited = has_verified_limit_turn(turn, goal) or (
+                                source == "vscode"
+                                and thread_id not in self._restart_independent
+                                and await is_blocked_goal_chat_at_quota_limit(
+                                    adapter, thread_id, turn, goal
+                                )
+                            )
                             await self.tracker.observe(
                                 owner_key,
                                 thread_id,
                                 turn,
                                 goal,
-                                limited=has_verified_limit_turn(turn, goal),
+                                limited=limited,
                                 new_turn=new_turn,
                                 generation=generation,
                             )
+                            if (
+                                generation == self.tracker.generation
+                                and source == "vscode"
+                                and thread_id not in self._restart_independent
+                                and turn
+                                and turn.get("id")
+                                and normalize_turn_status(turn.get("status")) == "inProgress"
+                                and not turn.get("error")
+                                and goal is not None
+                                and goal.present
+                                and goal.status == "active"
+                                and goal_allows_continuation(goal)
+                            ):
+                                self._running_desktop_goals[thread_id] = ContinuationTicket(
+                                    thread_id,
+                                    turn["id"],
+                                    goal_signature=goal_signature(goal),
+                                    desktop=True,
+                                    resume_running_turn=True,
+                                    owner_key=owner_key,
+                                )
                             checked += 1
                             completed.add(thread_id)
                             self._scan.succeeded(thread_id)
@@ -576,11 +615,17 @@ class ContinuityService:
             raise AppServerError("An automatic continuation is still running.")
         generation = self.tracker.generation
 
-        async def verify_source(expected: str | None = None) -> str | None:
+        async def verify_source(
+            expected: str | None = None,
+            *,
+            running_goals: dict[str, ContinuationTicket] | None = None,
+        ) -> str | None:
             if reason != HandoffReason.MANUAL:
                 return await self._require_restart_safe(expected)
             try:
                 current = await self.observe_work()
+                if running_goals is not None:
+                    running_goals.update(self._running_desktop_goals)
             except Exception:
                 current = await self.accounts._active_owner_key_safe()
                 if current is None:
@@ -592,7 +637,8 @@ class ContinuityService:
         owner_key = await verify_source()
 
         async def before_desktop_stop() -> None:
-            await verify_source(owner_key)
+            running_goals: dict[str, ContinuationTicket] = {}
+            await verify_source(owner_key, running_goals=running_goals)
             if (
                 await SettingsRepository().get("monitor_enabled", "true") != "true"
                 or self.tracker.generation != generation
@@ -606,8 +652,15 @@ class ContinuityService:
                 if thread_id not in desktop_observations or thread_id in desktop_threads:
                     continue
                 try:
-                    async with asyncio.timeout(2):
-                        ticket = await self.automation.prepare(thread_id, capture_running=True)
+                    try:
+                        async with asyncio.timeout(THREAD_CHECK_TIMEOUT):
+                            ticket = await self.automation.prepare(thread_id, capture_running=True)
+                    except (TimeoutError, ConnectionNotReadyError, NativeOperationRejectedError):
+                        # A fresh observation can preserve a goal-opening request across a
+                        # failed read. The worker revalidates the same goal, turn and account.
+                        ticket = running_goals.get(thread_id)
+                        if ticket is None or ticket.owner_key != owner_key:
+                            raise
                     if ticket is None:
                         continue
                     queued = replace(
@@ -619,7 +672,10 @@ class ContinuityService:
                     pending.append(queued)
                     desktop_threads.append(thread_id)
                     desktop_tickets.append(ticket)
-                except Exception:
+                except Exception as exc:
+                    log.warning(
+                        "Manual Desktop continuation preparation failed (%s).", type(exc).__name__
+                    )
                     await self.automation.report(thread_id, "needs_user", "preparation")
 
         saved = (

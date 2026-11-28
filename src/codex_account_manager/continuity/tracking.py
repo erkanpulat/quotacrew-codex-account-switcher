@@ -13,15 +13,16 @@ from codex_account_manager.codex.status import normalize_turn_status
 from codex_account_manager.storage.database import connect
 
 
-def goal_signature(goal: GoalInfo) -> str:
-    return json.dumps(
-        {
-            "present": goal.present,
-            "objective_hash": sha256((goal.objective or "").encode()).hexdigest(),
-            "budget": goal.token_budget,
-        },
-        sort_keys=True,
-    )
+def goal_signature(goal: GoalInfo, *, include_blocked: bool = False) -> str:
+    signature = {
+        "present": goal.present,
+        "objective_hash": sha256((goal.objective or "").encode()).hexdigest(),
+        "budget": goal.token_budget,
+    }
+    if include_blocked and goal.present and goal.status == "blocked":
+        # Tickets for a blocked goal can only resume a chat turn.
+        signature["blocked"] = True
+    return json.dumps(signature, sort_keys=True)
 
 
 @dataclass(frozen=True)
@@ -237,7 +238,8 @@ class WorkTracker:
         async with connect() as db:
             row = await (
                 await db.execute(
-                    "SELECT account_hash, turn_id, turn_status, goal_fingerprint FROM observed_work WHERE thread_id=?",
+                    """SELECT account_hash, turn_id, turn_status, goal_fingerprint, goal_status
+                    FROM observed_work WHERE thread_id=?""",
                     (thread_id,),
                 )
             ).fetchone()
@@ -246,7 +248,16 @@ class WorkTracker:
             source = owner_key
             status = normalize_turn_status(turn.get("status")) if turn else None
             turn_id = turn.get("id") if turn else None
-            signature = goal_signature(goal) if goal is not None else None
+            signature = goal_signature(goal, include_blocked=True) if goal is not None else None
+            stored_signature = row[3] if row else None
+            if (
+                row
+                and limited
+                and goal is not None
+                and goal.status == row[4] == "blocked"
+                and stored_signature == goal_signature(goal)
+            ):
+                stored_signature = signature
             if row and not row[0].startswith("owner-v1:") and status != "inProgress":
                 await db.execute(
                     "UPDATE observed_work SET verified=0 WHERE thread_id=?", (thread_id,)
@@ -254,7 +265,7 @@ class WorkTracker:
                 await db.commit()
                 return
             if row and row[0] != source:
-                if status != "inProgress" and limited and signature == row[3]:
+                if status != "inProgress" and limited and signature == stored_signature:
                     source = row[0]
                     new_turn = new_turn or row[1] != turn_id
                 elif status != "inProgress":
@@ -282,25 +293,40 @@ class WorkTracker:
                 row
                 and row[2] == "awaitingDesktop"
                 and row[1] == turn_id
-                and row[3] == signature
-                and limited
+                and stored_signature == signature
             ):
-                await db.execute(
-                    """UPDATE observed_work SET observed_at=?, verified=1,
-                    unavailable_reason=NULL, unavailable_until=NULL WHERE thread_id=?""",
-                    (time.time(), thread_id),
+                now = time.time()
+                pending = (
+                    status == "interrupted"
+                    and await (
+                        await db.execute(
+                            """SELECT 1 FROM pending_continuations
+                        WHERE thread_id=? AND turn_id=? AND owner_key=? AND desktop=1
+                          AND created_at>? AND created_at<=?""",
+                            (thread_id, turn_id, source, now - 600, now),
+                        )
+                    ).fetchone()
                 )
-                await db.commit()
-                return
+                if limited or pending:
+                    await db.execute(
+                        """UPDATE observed_work SET observed_at=?, verified=?,
+                        unavailable_reason=NULL, unavailable_until=NULL WHERE thread_id=?""",
+                        (now, int(limited), thread_id),
+                    )
+                    await db.commit()
+                    return
             new_turn = new_turn or bool(
-                row and row[1] != turn_id and row[2] == "inProgress" and row[3] == signature
+                row
+                and row[1] != turn_id
+                and row[2] == "inProgress"
+                and stored_signature == signature
             )
             transition = bool(
                 limited
                 and row
                 and row[1] == turn_id
                 and row[2] in {"inProgress", "failed", "completed"}
-                and row[3] == signature
+                and stored_signature == signature
             )
             if (status == "inProgress" or (new_turn and limited)) and turn_id and signature:
                 await db.execute(
@@ -329,11 +355,11 @@ class WorkTracker:
                 )
             elif transition:
                 await db.execute(
-                    """UPDATE observed_work SET turn_status=?, goal_status=?, limited=1,
+                    """UPDATE observed_work SET turn_status=?, goal_status=?, goal_fingerprint=?, limited=1,
                     observed_at=?, verified=1, unavailable_reason=NULL,
                     unavailable_until=NULL
                     WHERE thread_id=?""",
-                    (status, goal.status if goal else None, time.time(), thread_id),
+                    (status, goal.status if goal else None, signature, time.time(), thread_id),
                 )
             else:
                 await db.execute("DELETE FROM observed_work WHERE thread_id=?", (thread_id,))

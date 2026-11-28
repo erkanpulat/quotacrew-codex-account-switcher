@@ -225,7 +225,7 @@ JA = {
     "Continuation queued for verification. Its result will appear in continuation details.": "再開が検証中に、再開詳細に結果が表示されます。",
     "Continuation record": "継続記録",
     "Continuation request": "再開要求",
-    "Continuation result: {state}. Stage: {stage}.": "続行結果: {state}. ステージ: {stage}.",
+    "Continuation result: {state}\nStage: {stage}": "続行結果: {state}\nステージ: {stage}",
     "Continuation sent": "再開リクエストを送信済み",
     "Continuation sent to Codex Desktop. The conversation stays in Desktop with its tools.": "コンタクトがCodex デスクに送信されました。会話はデスク内で保持され、そのツールが使用されます。",
     "Continuation sent to the existing Codex owner. Work stays in the IDE or Desktop with its tools.": "既存のCodex所有者に続きを送信しました。IDEまたはデスクトップで作業を続け、そのツールを保持します。",
