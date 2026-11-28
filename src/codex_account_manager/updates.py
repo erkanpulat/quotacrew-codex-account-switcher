@@ -27,10 +27,17 @@ from codex_account_manager.core.windows_shell import launch_from_explorer
 from codex_account_manager.platform import package
 
 REPOSITORY = "erkanpulat/quotacrew-codex-auto-resume"
+REPOSITORY_ID = "1391528830"
+RENAMED_REPOSITORY = "erkanpulat/quotacrew-codex-account-switcher"
 LEGACY_REPOSITORY = "erkanpulat/codex-quotacrew"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 LEGACY_RELEASES_URL = f"https://github.com/{LEGACY_REPOSITORY}/releases"
-API_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+TRUSTED_RELEASES_URLS = (
+    RELEASES_URL,
+    f"https://github.com/{RENAMED_REPOSITORY}/releases",
+    LEGACY_RELEASES_URL,
+)
+API_URL = f"https://api.github.com/repositories/{REPOSITORY_ID}/releases/latest"
 LEGACY_API_URL = f"https://api.github.com/repos/{LEGACY_REPOSITORY}/releases/latest"
 MAX_INSTALLER_BYTES = 512 * 1024 * 1024
 VERSION = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
@@ -70,11 +77,10 @@ def parse_release(data: dict, current: str = __version__) -> Release | None:
         return None
     version = tag.removeprefix("v")
     page = data.get("html_url")
-    if page == f"{RELEASES_URL}/tag/{tag}":
-        release_root = RELEASES_URL
-    elif page == f"{LEGACY_RELEASES_URL}/tag/{tag}":
-        release_root = LEGACY_RELEASES_URL
-    else:
+    release_root = next(
+        (root for root in TRUSTED_RELEASES_URLS if page == f"{root}/tag/{tag}"), None
+    )
+    if release_root is None or not isinstance(page, str):
         raise UpdateError("The release source could not be verified.")
     filename = f"QuotaCrew-Setup-{version}.exe"
     assets = data.get("assets")
@@ -198,7 +204,7 @@ def _download(release: Release, cancelled: threading.Event) -> Path:
         raise UpdateError("The installer metadata is invalid.")
     expected_urls = {
         f"{release_root}/download/{tag}/{release.filename}"
-        for release_root in (RELEASES_URL, LEGACY_RELEASES_URL)
+        for release_root in TRUSTED_RELEASES_URLS
         for tag in (release.version, "v" + release.version)
     }
     if release.download_url not in expected_urls:

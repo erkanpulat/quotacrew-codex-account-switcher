@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases/latest"><img src="packaging/assets/app.svg" width="88" height="88" alt="QuotaCrew — open Windows downloads" /></a>
+<a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases/latest"><img src="packaging/assets/app.svg" width="88" height="88" alt="QuotaCrew — open Windows downloads" /></a>
 
 # QuotaCrew for Codex
 
@@ -19,19 +19,19 @@ A free, open-source Windows account manager for Codex Desktop and VS Code. Track
 </a></p>
 
 <div>
-<a href="https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases/latest"><img src="docs/images/navigation/download-en.svg" width="226" height="44" alt="Download from GitHub" /></a>
+<a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases/latest"><img src="docs/images/navigation/download-en.svg" width="226" height="44" alt="Download from GitHub" /></a>
 </div>
 
 [How it works](#continuation-flow) · [Get started](#get-started) · [Türkçe](README.tr.md)
 
 Windows · English / Türkçe / Português (Brasil) / Español / 日本語 / Deutsch · Light & dark themes · MIT
 
-<a href="https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases"><img src="https://img.shields.io/github/downloads/erkanpulat/quotacrew-codex-auto-resume/total?style=for-the-badge&amp;label=GitHub%20downloads&amp;logo=github&amp;logoColor=31d4a1&amp;labelColor=161e28&amp;color=2681f4" width="360" alt="GitHub release asset downloads" /></a>
+<a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases"><img src="https://img.shields.io/github/downloads/erkanpulat/quotacrew-codex-account-switcher/total?style=for-the-badge&amp;label=GitHub%20downloads&amp;logo=github&amp;logoColor=31d4a1&amp;labelColor=161e28&amp;color=2681f4" width="360" alt="GitHub release asset downloads" /></a>
 <br><sub>Microsoft Store downloads are not included.</sub>
 
 </div>
 
-<a href="https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases/latest">
+<a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases/latest">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
@@ -61,11 +61,11 @@ The plan badge can also show the subscription-period date recorded at sign-in wh
 
 ## Get started
 
-[![Download, choose preferences and add an account. Click to open Windows downloads.](docs/images/installation-en.svg)](https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases/latest)
+[![Download, choose preferences and add an account. Click to open Windows downloads.](docs/images/installation-en.svg)](https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases/latest)
 
 **Python included · No Node.js required · Existing Codex history preserved**
 
-1. **Download and install.** Get QuotaCrew from [Microsoft Store](https://apps.microsoft.com/detail/9NM4VKLKS9PF), or download the Windows installer from the [latest GitHub release](https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases/latest). For portable use, download the portable ZIP, extract the entire archive into a folder and open `QuotaCrew.exe`.
+1. **Download and install.** Get QuotaCrew from [Microsoft Store](https://apps.microsoft.com/detail/9NM4VKLKS9PF), or download the Windows installer from the [latest GitHub release](https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases/latest). For portable use, download the portable ZIP, extract the entire archive into a folder and open `QuotaCrew.exe`.
 2. **Choose your preferences.** The first-run assistant introduces monitoring, switching, continuation and tray options. If Codex CLI is missing, it offers the official Windows installation with your consent; an existing CLI installation is preserved.
 3. **Add your accounts.** Open **My accounts → Add account** and give the account a recognizable name. Complete sign-in in the terminal and default browser that open. You can copy the terminal’s sign-in link into another browser; keep the terminal open until QuotaCrew confirms the account was linked.
 
@@ -217,14 +217,14 @@ Download the Windows package, add your accounts and choose which steps to automa
   <source media="(prefers-color-scheme: light)" srcset="https://get.microsoft.com/images/en-us%20light.svg" />
   <img src="https://get.microsoft.com/images/en-us%20dark.svg" height="44" alt="Download from the Microsoft Store" />
 </picture></a>
-<a href="https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases/latest"><img src="docs/images/navigation/download-en.svg" width="226" height="44" alt="Download from GitHub" /></a>
+<a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases/latest"><img src="docs/images/navigation/download-en.svg" width="226" height="44" alt="Download from GitHub" /></a>
 </div>
 
 ---
 
 ## Development and contributions
 
-QuotaCrew is open source. Share ideas through [Issues](https://github.com/erkanpulat/quotacrew-codex-auto-resume/issues), contribute improvements through a [pull request](https://github.com/erkanpulat/quotacrew-codex-auto-resume/pulls), or [star the project](https://github.com/erkanpulat/quotacrew-codex-auto-resume) if it helps your workflow.
+QuotaCrew is open source. Share ideas through [Issues](https://github.com/erkanpulat/quotacrew-codex-account-switcher/issues), contribute improvements through a [pull request](https://github.com/erkanpulat/quotacrew-codex-account-switcher/pulls), or [star the project](https://github.com/erkanpulat/quotacrew-codex-account-switcher) if it helps your workflow.
 
 <details>
 <summary>Source setup, CLI and developer checks</summary>
@@ -232,8 +232,8 @@ QuotaCrew is open source. Share ideas through [Issues](https://github.com/erkanp
 Requires Python 3.11–3.13 and Git. In PowerShell:
 
 ```powershell
-git clone https://github.com/erkanpulat/quotacrew-codex-auto-resume.git
-cd quotacrew-codex-auto-resume
+git clone https://github.com/erkanpulat/quotacrew-codex-account-switcher.git
+cd quotacrew-codex-account-switcher
 ./scripts/bootstrap.ps1
 .venv/Scripts/quotacrew.exe
 ```

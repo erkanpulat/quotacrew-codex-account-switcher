@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 (2026-11-28)
+
+- Keep GitHub updates working across the repository rename.
+
 ## 0.5.2 (2026-11-28)
 
 - Improve Desktop chat continuation after account switches, including chats with a blocked goal.

@@ -1,5 +1,5 @@
 #define AppName "QuotaCrew"
-#define AppVersion "0.5.2"
+#define AppVersion "0.5.3"
 #define AppExe "QuotaCrew.exe"
 #define AppPublisher "QuotaCrew contributors"
 #ifndef BundleRoot

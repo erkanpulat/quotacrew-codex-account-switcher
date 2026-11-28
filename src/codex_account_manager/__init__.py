@@ -1,3 +1,3 @@
 """QuotaCrew for Codex: accounts, quota monitoring and conversation continuity."""
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"

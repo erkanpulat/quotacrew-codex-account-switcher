@@ -68,13 +68,25 @@ def test_release_versions_are_compared_numerically(remote, current, newer):
     assert bool(updates.parse_release(metadata(remote), current)) == newer
 
 
-def test_release_from_legacy_repository_remains_verifiable():
+@pytest.mark.parametrize(
+    "root",
+    [
+        "https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases",
+        "https://github.com/erkanpulat/quotacrew-codex-auto-resume/releases",
+        "https://github.com/erkanpulat/codex-quotacrew/releases",
+    ],
+)
+def test_release_remains_verifiable_across_repository_names(root, tmp_paths, monkeypatch):
     data = metadata()
-    data["html_url"] = f"{updates.LEGACY_RELEASES_URL}/tag/v2.0.0"
-    data["assets"][0]["browser_download_url"] = (
-        f"{updates.LEGACY_RELEASES_URL}/download/v2.0.0/QuotaCrew-Setup-2.0.0.exe"
-    )
-    assert updates.parse_release(data).download_url.startswith(updates.LEGACY_RELEASES_URL)
+    data["html_url"] = f"{root}/tag/v2.0.0"
+    asset_url = f"{root}/download/v2.0.0/QuotaCrew-Setup-2.0.0.exe"
+    data["assets"][0]["browser_download_url"] = asset_url
+    opened = Mock(side_effect=[io.BytesIO(json.dumps(data).encode()), io.BytesIO(PACKAGE)])
+    monkeypatch.setattr(updates, "_open", opened)
+
+    release = updates.latest_release()
+    assert release is not None and release.download_url == asset_url
+    assert updates._download(release, threading.Event()).read_bytes() == PACKAGE
 
 
 @pytest.mark.parametrize(
