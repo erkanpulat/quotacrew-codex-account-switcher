@@ -2763,6 +2763,7 @@ def test_cancelled_work_preparation_cannot_arm_a_plan(window, monkeypatch):
         ("es", "31/12", "31/12/{yy}", "31/12/{year}", "02/01/{year}"),
         ("ja", "12/31", "{year}/12/31", "{year}/12/31", "{year}/01/02"),
         ("de", "31.12.", "31.12.{yy}", "31.12.{year}", "02.01.{year}"),
+        ("zh", "12/31", "{year}/12/31", "{year}/12/31", "{year}/01/02"),
     ],
 )
 @pytest.mark.parametrize("next_year", [False, True])

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add Simplified Chinese (zh-CN) with automatic language selection on Chinese systems and a manual language option in Settings.
+- Format subscription dates in Simplified Chinese using year/month/day order.
+
 ## 0.5.3 (2026-11-28)
 
 - Keep GitHub updates working across the repository rename.
