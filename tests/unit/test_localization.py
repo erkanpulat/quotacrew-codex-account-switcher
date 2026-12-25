@@ -34,7 +34,7 @@ def fields(text):
     )
 
 
-@pytest.mark.parametrize("locale", ["tr", "pt_BR", "es", "ja", "de"])
+@pytest.mark.parametrize("locale", ["tr", "pt_BR", "es", "ja", "de", "zh"])
 def test_translation_placeholders_match_source(locale):
     for source, translation in i18n._CATALOGS[locale].items():
         assert translation.strip(), source
@@ -72,6 +72,8 @@ def test_improved_english_copy_has_turkish_equivalents():
         ("ja_JP", "ja"),
         ("de_DE", "de"),
         ("de-AT", "de"),
+        ("zh_CN", "zh"),
+        ("zh-CN", "zh"),
         ("fr_FR", "en"),
         ("", "en"),
     ],
@@ -89,6 +91,7 @@ def test_language_for_locale(os_locale, expected):
         ("es", "02/01/2027", "02/01"),
         ("ja", "2027/01/02", "01/02"),
         ("de", "02.01.2027", "02.01."),
+        ("zh", "2027/01/02", "01/02"),
     ],
 )
 def test_timestamp_format_preserves_existing_dates_and_localizes_new_languages(locale, full, short):
@@ -108,6 +111,7 @@ def test_timestamp_format_preserves_existing_dates_and_localizes_new_languages(l
         ("es", "Español"),
         ("ja", "日本語"),
         ("de", "Deutsch"),
+        ("zh", "简体中文"),
     ],
 )
 def test_settings_select_each_language(qt_app, selected, label):
@@ -141,7 +145,7 @@ def test_catalogs_cover_gui_strings_and_state_labels():
                 and isinstance(node.args[0].value, str)
             ):
                 messages.add(node.args[0].value)
-    for locale in ("pt_BR", "es", "ja", "de"):
+    for locale in ("pt_BR", "es", "ja", "de", "zh"):
         assert messages <= i18n._CATALOGS[locale].keys(), locale
 
 

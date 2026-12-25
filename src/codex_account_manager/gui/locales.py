@@ -29,6 +29,7 @@ LOCALES = {
     "es": Locale("Español", "es", "es", ("%d/%m", "%d/%m/%y", "%d/%m/%Y")),
     "ja": Locale("日本語", "ja-JP", "ja", ("%m/%d", "%Y/%m/%d", "%Y/%m/%d")),
     "de": Locale("Deutsch", "de-DE", "de", ("%d.%m.", "%d.%m.%y", "%d.%m.%Y")),
+    "zh": Locale("简体中文", "zh-CN", "zh_CN", ("%m/%d", "%Y/%m/%d", "%Y/%m/%d")),
 }
 
 

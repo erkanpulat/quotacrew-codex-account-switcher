@@ -8,6 +8,7 @@ from codex_account_manager.gui.i18n_de import DE
 from codex_account_manager.gui.i18n_es import ES
 from codex_account_manager.gui.i18n_ja import JA
 from codex_account_manager.gui.i18n_pt_br import PT_BR
+from codex_account_manager.gui.i18n_zh import ZH
 from codex_account_manager.gui.locales import LOCALES
 
 if TYPE_CHECKING:
@@ -896,7 +897,7 @@ TR = {
 }
 
 
-_CATALOGS = {"en": EN, "tr": TR, "pt_BR": PT_BR, "es": ES, "ja": JA, "de": DE}
+_CATALOGS = {"en": EN, "tr": TR, "pt_BR": PT_BR, "es": ES, "ja": JA, "de": DE, "zh": ZH}
 
 
 def diagnostic_name(name: str) -> str:
