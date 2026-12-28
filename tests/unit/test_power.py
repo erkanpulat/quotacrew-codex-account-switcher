@@ -287,7 +287,16 @@ def test_unused_reset_credits_do_not_restore_five_hour_capacity():
     )
 
 
-@pytest.mark.parametrize("percent,minutes", [(None, 300), (99, 300), (100, 60), (100, None)])
+def test_expired_quota_window_cannot_confirm_shutdown():
+    health = _health("a", allowed=False, quota=QuotaState.LIMITED_NO_RESET)
+    now = datetime.now(UTC)
+    assert not all_accounts_limited([replace(health, primary_resets_at=int(now.timestamp()))], now)
+    assert all_accounts_limited([replace(health, primary_resets_at=int(now.timestamp()) + 60)], now)
+
+
+@pytest.mark.parametrize(
+    "percent,minutes", [(None, 300), (99, 300), (101, 300), (100, 60), (100, None)]
+)
 def test_only_verified_supported_quota_exhaustion_triggers(percent, minutes):
     health = _health("a", allowed=False, quota=QuotaState.LIMITED_NO_RESET)
     assert not all_accounts_limited(
@@ -361,6 +370,8 @@ def test_goal_completion_must_match_original_objective_and_budget():
     target = PowerTarget("work", "a", goal_signature(goal), "turn-1")
     turn = {"id": "turn-2", "status": "completed"}
     assert work_finished(target, turn, replace(goal, status="complete"))
+    for invalid in ({"id": None}, {"blocked": True}):
+        assert not work_finished(target, {**turn, **invalid}, replace(goal, status="complete"))
     for status in ("active", "paused", "usageLimited", "blocked", "budgetLimited"):
         assert not work_finished(target, turn, replace(goal, status=status))
     assert not work_finished(target, turn, replace(goal, status="complete", objective="new"))
@@ -601,7 +612,10 @@ async def test_pending_goal_activation_blocks_conditional_shutdown(
     assert (await checks.check(target)).ready
 
 
-async def test_other_active_goal_between_turns_blocks_work_shutdown(migrated_db, monkeypatch):
+@pytest.mark.parametrize("status", [None, "completed"])
+async def test_other_active_goal_between_turns_blocks_work_shutdown(
+    migrated_db, monkeypatch, status
+):
     from unittest.mock import AsyncMock
 
     from codex_account_manager.adapters.interfaces import GoalInfo
@@ -610,7 +624,9 @@ async def test_other_active_goal_between_turns_blocks_work_shutdown(migrated_db,
     from tests.integration.test_limit_continuation import _thread
 
     server = ExecutionServer()
-    server.list_threads = AsyncMock(return_value=[_thread("selected", 1), _thread("other", 2)])
+    server.list_threads = AsyncMock(
+        return_value=[_thread("selected", 1), replace(_thread("other", 2), status=status)]
+    )
 
     async def goal(tid):
         return GoalInfo(
@@ -759,7 +775,8 @@ async def test_shutdown_explains_selected_goal_state(migrated_db, monkeypatch, s
     assert evidence.reason == expected
 
 
-async def test_work_countdown_restarts_when_same_workspace_user_changes(migrated_db, monkeypatch):
+@pytest.mark.parametrize("change", ["user", "turn"])
+async def test_work_countdown_restarts_when_user_or_turn_changes(migrated_db, monkeypatch, change):
     from unittest.mock import AsyncMock
 
     from codex_account_manager.monitoring import power
@@ -778,7 +795,10 @@ async def test_work_countdown_restarts_when_same_workspace_user_changes(migrated
     plan = ShutdownPlan()
     plan.arm(target, now=0)
     plan.observe(first, 0)
-    server.identity = account_identity("W1", "U2")
+    if change == "user":
+        server.identity = account_identity("W1", "U2")
+    else:
+        checks._turn.return_value = {"id": "next", "status": "completed"}
     second = await checks.check(target)
     assert first.ready and second.ready
     assert first.identity != second.identity

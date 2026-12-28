@@ -1,7 +1,7 @@
 # Qt / PySide6 source, replacement and installation
 
 QuotaCrew uses dynamically linked Qt Core, Gui, Widgets and Network, the Windows
-platform/style plugins, PySide6 and Shiboken, version 6.11.2. You may modify those
+platform/style plugins, PySide6 and Shiboken, version 6.12.1. You may modify those
 libraries and reverse-engineer QuotaCrew to debug your modifications. QuotaCrew's
 MIT license does not restrict these rights. Third-party components keep their
 own license terms; their notices are in `_internal/licenses/LICENSES.txt`.
@@ -12,12 +12,12 @@ The complete unmodified upstream source archives, including build files and
 bundled third-party sources, are included in this package's `Sources` directory.
 The same archives are also available from Qt:
 
-- [Qt Base 6.11.2 source](https://download.qt.io/archive/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz)
-  — SHA-256 `5b2e00eccaf5a4d8c14134ffa0ea8dfd0a35ae1ffc7f8d87fa4305a1ed23cf22`.
-- [PySide6 / Shiboken 6.11.2 source](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/pyside-setup-everywhere-src-6.11.2.tar.xz)
-  — SHA-256 `cba47efbaad1bedd529725cbc14e21f156c7a19366f07b3edfbb076ffd7afdf8`.
+- [Qt Base 6.12.1 source](https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz)
+  — SHA-256 `cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53`.
+- [PySide6 / Shiboken 6.12.1 source](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz)
+  — SHA-256 `0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300`.
 
-The packaged libraries come from the official PySide6 6.11.2 Windows x64 wheels;
+The packaged libraries come from the official PySide6 6.12.1 Windows x64 wheels;
 QuotaCrew makes no changes to the library sources. Extract the source archives
 with an XZ-capable archive tool and use their build instructions. License and
 copyright notices remain in the archives and `_internal/licenses/LICENSES.txt`.

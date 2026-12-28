@@ -27,6 +27,7 @@ from codex_account_manager.gui.view_base import BaseView, view_header
 from codex_account_manager.gui.widgets import label
 from codex_account_manager.monitoring.power import (
     CONDITION_COUNTDOWN_SECONDS,
+    EVIDENCE_MAX_AGE_SECONDS,
     MAX_COUNTDOWN_MINUTES,
     PowerChecks,
     PowerEvidence,
@@ -417,6 +418,7 @@ class PowerControls(QFrame):
                 minutes=minutes,
             )
         )
+        generation = self.plan.generation
         if (
             QMessageBox.question(
                 self,
@@ -428,6 +430,8 @@ class PowerControls(QFrame):
             != QMessageBox.StandardButton.Yes
         ):
             self.status.setText(tr("Shutdown is off."))
+            return
+        if generation != self.plan.generation:
             return
         self.plan.set_seconds(minutes * 60)
         self.plan.arm(target, now=time.monotonic())
@@ -452,6 +456,10 @@ class PowerControls(QFrame):
         self.status.setText(tr("Shutdown is off."))
         self.status_changed.emit(tr("Shutdown is off."), False)
         self._update_summary()
+
+    def cancel_conditional(self) -> None:
+        if self.plan.target is None or self.plan.target.mode != "timer":
+            self.cancel()
 
     def invalidate(self) -> None:
         if self.plan.target is None or self.plan.target.mode == "timer":
@@ -480,6 +488,8 @@ class PowerControls(QFrame):
                 "Timed shutdown in {time}. Codex work will not delay it.",
                 time=f"{hours:02}:{minutes:02}:{seconds:02}",
             )
+        elif remaining == 0:
+            text = tr("Waiting for a fresh check.")
         self.status.setText(text)
         self._update_summary()
         self.status_changed.emit(text, True)
@@ -494,7 +504,7 @@ class PowerControls(QFrame):
             if remaining == 0:
                 self._execute()
             return
-        if self._busy or now < self._next_check:
+        if self._busy or (remaining != 0 and now < self._next_check):
             return
         self._busy = True
         generation = self.plan.generation
@@ -506,13 +516,17 @@ class PowerControls(QFrame):
                     self._tick()
                 return
             before = self.plan.deadline
-            self.plan.observe(evidence, time.monotonic())
-            if before is None and self.plan.deadline is not None:
+            finished = time.monotonic()
+            if finished - now > EVIDENCE_MAX_AGE_SECONDS:
+                evidence = PowerEvidence(False, "Waiting for a fresh check.")
+            self.plan.observe(evidence, finished)
+            if self.plan.deadline is not None and self.plan.deadline != before:
                 self.countdown_started.emit()
-            if self.plan.remaining(time.monotonic()) == 0:
+            # The final check must start after the countdown, even if a previous check ran late.
+            if remaining == 0 and self.plan.remaining(finished) == 0:
                 self._execute()
                 return
-            self._next_check = time.monotonic() + (15 if self.plan.deadline is not None else 60)
+            self._next_check = finished + (15 if self.plan.deadline is not None else 60)
             self._tick()
 
         self.runner.submit(

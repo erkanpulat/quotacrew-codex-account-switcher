@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from codex_account_manager.continuity.policy import reset_reminder_periods
+from codex_account_manager.domain.models import ProfileHealth
 from codex_account_manager.gui.async_runner import AsyncRunner
 from codex_account_manager.gui.design import DARK
 from codex_account_manager.gui.i18n import (
@@ -105,6 +108,19 @@ class SettingsView(BaseView):
                 "Account switching works without Desktop. An installed Desktop app is restarted to reload its account."
             ),
             self.policy,
+        )
+
+        self._reminded: dict[str, int] = {}
+        self.reset_reminders = ToggleSwitch(tr("Reset credit reminders"))
+        self.reset_reminders.setEnabled(False)
+        self.reset_reminders.toggled.connect(self._save_reset_reminders)
+        setting_row(
+            general_layout,
+            tr("Reset credit reminders"),
+            tr(
+                "While monitoring, notify me once per period when 10% or less remains and a reset is available. Switching continues as usual."
+            ),
+            self.reset_reminders,
         )
 
         self.background = ToggleSwitch(tr("Keep running in the tray"))
@@ -248,8 +264,6 @@ class SettingsView(BaseView):
         self._load()
 
     def _load(self) -> None:
-        from codex_account_manager.storage.repositories import SettingsRepository
-
         self.runner.submit(SettingsRepository().all(), self._loaded)
         self.policy.currentIndexChanged.connect(self._save_policy)
         self._refresh_startup()
@@ -279,6 +293,14 @@ class SettingsView(BaseView):
             self.ide_refresh.setChecked(values.get("ide_refresh", "false") == "true")
         with QSignalBlocker(self.monitoring):
             self.monitoring.setChecked(values.get("monitor_enabled", "true") == "true")
+        with QSignalBlocker(self.reset_reminders):
+            self.reset_reminders.setChecked(values.get("reset_reminders", "true") == "true")
+        self.reset_reminders.setEnabled(True)
+        self._reminded = {
+            k: int(v)
+            for k, v in values.items()
+            if k.startswith("reset_reminded:") and len(v) <= 10 and v.isdecimal()
+        }
         with QSignalBlocker(self.background):
             self.background.setChecked(values.get("keep_in_tray", "false") == "true")
         self.monitoring_changed.emit(self.monitoring.isChecked())
@@ -290,9 +312,39 @@ class SettingsView(BaseView):
         self._on_theme_toggle(dark)
         self.policy_changed.emit(self.policy.currentData())
 
+    def _save_reset_reminders(self, enabled: bool) -> None:
+        self.reset_reminders.setEnabled(False)
+
+        def failed(exc: Exception) -> None:
+            with QSignalBlocker(self.reset_reminders):
+                self.reset_reminders.setChecked(not enabled)
+            self.reset_reminders.setEnabled(True)
+            self.runner.failed.emit(str(exc))
+
+        self.runner.submit(
+            SettingsRepository().set("reset_reminders", str(enabled).lower()),
+            lambda _: self.reset_reminders.setEnabled(True),
+            failed,
+        )
+
+    def take_reset_reminder(self, health: ProfileHealth) -> bool:
+        if not self.reset_reminders.isEnabled() or not self.reset_reminders.isChecked():
+            return False
+        now = datetime.now(UTC)
+        updates = {}
+        for minutes, reset in reset_reminder_periods(health, now).items():
+            key = f"reset_reminded:{health.profile_id}:{minutes}"
+            # Small corrections to a still-open window do not start a new period.
+            if self._reminded.get(key, 0) <= now.timestamp():
+                updates[key] = reset
+        if not updates:
+            return False
+        self._reminded.update(updates)
+        self.runner.submit(SettingsRepository().set_many({k: str(v) for k, v in updates.items()}))
+        return True
+
     def _save_monitoring(self, enabled: bool) -> None:
         from codex_account_manager.core.events import bus
-        from codex_account_manager.storage.repositories import SettingsRepository
 
         def saved(_result):
             self.monitoring_changed.emit(enabled)
@@ -304,7 +356,6 @@ class SettingsView(BaseView):
 
     def _save_ide_continue(self, enabled: bool) -> None:
         from codex_account_manager.core.events import bus
-        from codex_account_manager.storage.repositories import SettingsRepository
 
         def saved(_result):
             if not enabled:
@@ -328,8 +379,6 @@ class SettingsView(BaseView):
         )
 
     def _save_background(self, enabled: bool) -> None:
-        from codex_account_manager.storage.repositories import SettingsRepository
-
         self.runner.submit(
             SettingsRepository().set("keep_in_tray", str(enabled).lower()),
             lambda _: self.background_changed.emit(enabled),
@@ -337,7 +386,6 @@ class SettingsView(BaseView):
 
     def _save_auto_continue(self, enabled: bool) -> None:
         from codex_account_manager.core.events import bus
-        from codex_account_manager.storage.repositories import SettingsRepository
 
         def saved(_result) -> None:
             if not enabled:
@@ -348,8 +396,6 @@ class SettingsView(BaseView):
         self.runner.submit(SettingsRepository().set("auto_continue", str(enabled).lower()), saved)
 
     def _save_policy(self, _index: int) -> None:
-        from codex_account_manager.storage.repositories import SettingsRepository
-
         value = self.policy.currentData()
         self.runner.submit(
             SettingsRepository().set("switch_policy", value),
@@ -364,23 +410,17 @@ class SettingsView(BaseView):
         bus.publish("monitor.settings_changed")
 
     def _save_interval(self) -> None:
-        from codex_account_manager.storage.repositories import SettingsRepository
-
         self.runner.submit(
             SettingsRepository().set("poll_seconds", str(self.interval.value())),
             lambda _: self._monitor_saved(),
         )
 
     def _save_theme(self, _index: int) -> None:
-        from codex_account_manager.storage.repositories import SettingsRepository
-
         value = self.theme.currentData()
         self._on_theme_toggle(value == "dark")
         self.runner.submit(SettingsRepository().set("theme", value.lower()))
 
     def _save_language(self, _index: int) -> None:
-        from codex_account_manager.storage.repositories import SettingsRepository
-
         self.runner.submit(SettingsRepository().set("language", self.language.currentData()))
 
     def _refresh_startup(self) -> None:

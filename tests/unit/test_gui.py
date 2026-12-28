@@ -123,9 +123,9 @@ def test_support_buttons_open_only_public_project_links(window, monkeypatch):
             button for button in view.findChildren(QPushButton) if button.text() == tr(title)
         ).click()
     assert opened == [
-        "https://github.com/erkanpulat/quotacrew-codex-auto-resume",
-        "https://github.com/erkanpulat/quotacrew-codex-auto-resume/issues",
-        "https://github.com/erkanpulat/quotacrew-codex-auto-resume/pulls",
+        "https://github.com/erkanpulat/quotacrew-codex-account-switcher",
+        "https://github.com/erkanpulat/quotacrew-codex-account-switcher/issues",
+        "https://github.com/erkanpulat/quotacrew-codex-account-switcher/pulls",
         "https://github.com/erkanpulat",
     ]
 
@@ -284,6 +284,139 @@ def test_waiting_connection_notice_clears_after_confirmed_submission(window):
     assert "Nothing has been sent" in window.notice_text.text()
     bus.publish("continuation.status", state="desktop_submitted", stage="execution")
     assert window.notice.isHidden()
+
+
+@pytest.mark.parametrize("visible,supported", [(True, True), (False, True), (True, False)])
+def test_reset_reminder_default_channels_and_switch(window, monkeypatch, visible, supported):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from codex_account_manager.core.events import Event
+    from codex_account_manager.domain.models import ResetCredits
+    from codex_account_manager.gui.i18n import tr
+
+    window.settings._loaded({})
+    assert window.settings.reset_reminders.isChecked()
+    current = replace(
+        sample_profiles()[0],
+        primary_used_percent=92,
+        secondary_used_percent=96,
+        primary_resets_at=int(time.time()) + 3600,
+        secondary_resets_at=int(time.time()) + 86400,
+        reset_credits=ResetCredits(available_count=2),
+    )
+    notice = Mock()
+    monkeypatch.setattr(window, "isVisible", lambda: True)
+    monkeypatch.setattr(window, "isActiveWindow", lambda: True)
+    monkeypatch.setattr(window.tray, "isVisible", lambda: visible)
+    monkeypatch.setattr(window.tray, "supportsMessages", lambda: supported)
+    monkeypatch.setattr(window.tray, "showMessage", notice)
+
+    window._notify_reset_credit([replace(current, reset_credits=ResetCredits(available_count=0))])
+    assert window.toast.isHidden() and not notice.called
+    window._notify_reset_credit([current])
+    message = window.toast.text()
+    assert tr("{count} reset credits available", count=2) in message
+    assert all(tr("{value}%", value=n) in message for n in (8, 4))
+    assert not window.toast.isHidden() and window.toast_timer.isActive()
+    if visible and supported:
+        notice.assert_called_once_with(tr("QuotaCrew"), message)
+    else:
+        notice.assert_not_called()
+    if not visible:
+        window._notify_reset_credit(
+            [replace(current, profile_id="other", primary_used_percent=1, secondary_used_percent=2)]
+        )
+    else:
+        window._domain_event(Event("switch.started", {}))
+    assert window.toast.isHidden() and not window.toast_timer.isActive()
+    window._show_toast("other")
+    window._domain_event(Event("switch.started", {}))
+    assert not window.toast.isHidden()
+
+
+async def test_reset_reminder_is_optional_and_survives_reloading(window, migrated_db, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from codex_account_manager.core.events import Event
+    from codex_account_manager.domain.models import ResetCredits
+    from codex_account_manager.storage.repositories import SettingsRepository
+
+    current = replace(
+        sample_profiles()[0],
+        primary_used_percent=90,
+        secondary_used_percent=93,
+        primary_resets_at=int(time.time()) + 600,
+        secondary_resets_at=int(time.time()) + 36000,
+        reset_credits=ResetCredits(available_count=1),
+    )
+    pending = []
+    notice = Mock()
+    monkeypatch.setattr(window.runner, "submit", lambda coro, *cb: pending.append((coro, *cb)))
+    monkeypatch.setattr(window.tray, "isVisible", lambda: True)
+    monkeypatch.setattr(window.tray, "supportsMessages", lambda: True)
+    monkeypatch.setattr(window, "isActiveWindow", lambda: False)
+    monkeypatch.setattr(window.tray, "showMessage", notice)
+
+    def poll(health):
+        window._domain_event(Event("health.updated", {"health": [health]}))
+
+    window.settings._loaded({"reset_reminders": "false"})
+    poll(current)
+    assert not notice.called and not pending
+    window.settings.reset_reminders.setChecked(True)
+    write, saved_callback, _ = pending.pop()
+    poll(current)
+    assert not notice.called
+    saved_callback(await write)
+    window._monitoring_changed(False)
+    poll(current)
+    assert not notice.called
+    window._monitoring_changed(True)
+    window._switching = True
+    poll(current)
+    window._switching = False
+    window._notify_reset_credit([current, replace(current, profile_id="other")])
+    assert not notice.called and not pending
+    poll(current)
+    poll(replace(current, primary_used_percent=92))
+    for delta in (2, -2, 0):
+        poll(replace(current, primary_resets_at=current.primary_resets_at + delta))
+    notice.assert_called_once()
+    assert "10" in notice.call_args.args[1] and current.email not in notice.call_args.args[1]
+    assert len(pending) == 1
+    await pending.pop()[0]
+    saved = await SettingsRepository().all()
+    assert saved["reset_reminders"] == "true"
+    window.settings._loaded(saved)
+    poll(current)
+    notice.assert_called_once()
+    saved[f"reset_reminded:{current.profile_id}:300"] = str(int(time.time()) - 1)
+    window.settings._loaded(saved)
+    monkeypatch.setattr(window.tray, "supportsMessages", lambda: False)
+    next_period = replace(current, primary_resets_at=int(time.time()) + 15000)
+    poll(next_period)
+    assert not pending and not window.toast.text()
+    monkeypatch.setattr(window, "isVisible", lambda: True)
+    poll(next_period)
+    assert "10" in window.toast.text()
+    await pending.pop()[0]
+    assert not pending
+
+
+def test_reset_reminder_preference_reverts_on_write_error(window, monkeypatch):
+    def fail(coro, on_result, on_error):
+        coro.close()
+        on_error(RuntimeError("Preference write failed"))
+
+    window.settings._loaded({})
+    monkeypatch.setattr(window.runner, "submit", fail)
+    switch = window.settings.reset_reminders
+    switch.setChecked(False)
+    assert switch.isEnabled() and switch.isChecked()
+    assert not window.notice.isHidden()
+    assert "The operation could not be completed" in window.notice_text.text()
 
 
 def test_background_health_updates_both_account_pages(window):
@@ -1677,7 +1810,11 @@ def test_confirmed_exhausted_accounts_do_not_restart_countdown(window, exhausted
 
     from codex_account_manager.core.events import Event
     from codex_account_manager.domain.states import QuotaState
-    from codex_account_manager.monitoring.power import PowerEvidence, PowerTarget
+    from codex_account_manager.monitoring.power import (
+        PowerEvidence,
+        PowerTarget,
+        account_set_identity,
+    )
 
     health = [
         replace(
@@ -1689,6 +1826,8 @@ def test_confirmed_exhausted_accounts_do_not_restart_countdown(window, exhausted
             reauth_required=False,
             primary_window_minutes=300,
             primary_used_percent=100 if exhausted_window == 300 else 25,
+            primary_resets_at=int(time.time()) + 600,
+            secondary_resets_at=int(time.time()) + 36000,
             secondary_window_minutes=10080,
             secondary_used_percent=100 if exhausted_window == 10080 else 25,
             ordinary_usage_allowed=False,
@@ -1698,10 +1837,13 @@ def test_confirmed_exhausted_accounts_do_not_restart_countdown(window, exhausted
     ]
     widget = window.power_view.controls
     widget.plan.arm(PowerTarget("limits"))
-    widget.plan.observe(PowerEvidence(True, "done", "accounts"), time.monotonic())
+    widget.plan.observe(PowerEvidence(True, "done", account_set_identity(health)), time.monotonic())
     deadline = widget.plan.deadline
     window._domain_event(Event("health.updated", {"health": health}))
     assert deadline is not None and widget.plan.deadline == deadline
+    changed = [replace(health[0], profile_id="another")]
+    window._domain_event(Event("health.updated", {"health": changed}))
+    assert widget.plan.deadline is None
 
 
 def test_unchanged_tracking_badges_do_not_override_fresh_shutdown_evidence(window):
@@ -1786,6 +1928,44 @@ def test_shutdown_is_delivered_once_after_fresh_countdown(window, monkeypatch):
     shutdown.assert_called_once()
     assert widget.plan.target is None
     assert not widget.timer.isActive()
+
+
+@pytest.mark.parametrize("start,finish", [(119, 121), (105, 108), (119, 170)])
+def test_shutdown_requires_check_started_after_deadline(window, monkeypatch, start, finish):
+    from unittest.mock import Mock
+
+    from codex_account_manager.gui import power as gui_power
+    from codex_account_manager.monitoring.power import PowerEvidence, PowerTarget
+    from codex_account_manager.platform import power
+
+    widget = window.power_view.controls
+    shutdown = Mock()
+    monkeypatch.setattr(power, "shutdown_windows", shutdown)
+    callbacks = []
+
+    def submit(coro, on_result=None, on_error=None):
+        coro.close()
+        callbacks.append(on_result)
+
+    monkeypatch.setattr(widget.runner, "submit", submit)
+    clock = [start]
+    monkeypatch.setattr(gui_power.time, "monotonic", lambda: clock[0])
+    ready = PowerEvidence(True, "done", "accounts")
+    widget.plan.arm(PowerTarget("limits"))
+    for second in (0, 30, 60, 90):
+        widget.plan.observe(ready, second)
+    widget._tick()
+    clock[0] = finish
+    callbacks.pop()(ready)
+    shutdown.assert_not_called()
+    if finish < 120:
+        clock[0] = 120
+        widget._tick()
+    if finish < 165:
+        assert len(callbacks) == 1
+        callbacks.pop()(PowerEvidence(False, "busy"))
+    assert widget.plan.deadline is None
+    shutdown.assert_not_called()
 
 
 def test_shutdown_status_and_cancel_are_visible_in_tray(window):
@@ -2732,7 +2912,8 @@ def test_shutdown_controls_are_reachable_in_small_window(app, locale, dark):
         set_language("en")
 
 
-def test_cancelled_work_preparation_cannot_arm_a_plan(window, monkeypatch):
+@pytest.mark.parametrize("pause", [True, False])
+def test_cancelled_work_preparation_cannot_arm_a_plan(window, monkeypatch, pause):
     from unittest.mock import Mock
 
     from codex_account_manager.monitoring.power import PowerTarget
@@ -2747,8 +2928,12 @@ def test_cancelled_work_preparation_cannot_arm_a_plan(window, monkeypatch):
     monkeypatch.setattr(widget.runner, "submit", submit)
     arm = Mock()
     monkeypatch.setattr(widget, "arm", arm)
+    window._monitoring_changed(True)
     widget.arm_work("thread")
-    widget.cancel()
+    if pause:
+        window._monitoring_changed(False)
+    else:
+        widget.cancel()
     callbacks.pop()(PowerTarget("work", "thread", None, "turn"))
     arm.assert_not_called()
     assert widget.schedule_button.isEnabled() == (os.name == "nt")
@@ -2762,6 +2947,7 @@ def test_cancelled_work_preparation_cannot_arm_a_plan(window, monkeypatch):
         ("pt_BR", "31/12", "31/12/{yy}", "31/12/{year}", "02/01/{year}"),
         ("es", "31/12", "31/12/{yy}", "31/12/{year}", "02/01/{year}"),
         ("ja", "12/31", "{year}/12/31", "{year}/12/31", "{year}/01/02"),
+        ("zh", "12/31", "{year}/12/31", "{year}/12/31", "{year}/01/02"),
         ("de", "31.12.", "31.12.{yy}", "31.12.{year}", "02.01.{year}"),
     ],
 )

@@ -70,6 +70,9 @@ class ProfileRepository:
     async def delete(self, profile_id: str) -> None:
         async with connect() as db:
             await db.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
+            await db.execute(
+                "DELETE FROM settings WHERE instr(key, ?) = 1", (f"reset_reminded:{profile_id}:",)
+            )
             await db.commit()
 
     async def bind_account(

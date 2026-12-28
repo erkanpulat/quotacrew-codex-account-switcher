@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (2026-12-28)
+
+- Show desktop and brief in-app reminders when the active account has a reset credit and 10% or less of its five-hour or weekly quota left. Reminders are on by default and can be disabled in Settings.
+- Recheck conditional shutdown after the countdown ends. Restart the countdown when the selected turn or saved accounts change, and wait for fresh quota and work information.
+- Add Simplified Chinese and preserve the saved language on startup.
+- Update PySide6 to 6.12.1 and point project links to the current GitHub repository.
+- Update the Microsoft Store build's Windows Runtime bindings to 4!10.0.28000.3231.
+
 ## 0.5.3 (2026-11-28)
 
 - Keep GitHub updates working across the repository rename.

@@ -74,7 +74,7 @@ Plans require confirmation, apply only to the current application session and ca
 - **All limits:** require fresh identity and quota checks confirming that every saved account is blocked by an exhausted five-hour or weekly quota. An unreadable account does not count as exhausted. Unused reset credits do not restore usable quota until applied.
 - **Timer:** choose 1–1440 minutes. The final two-minute warning is included in that duration; a one-minute timer warns immediately. This mode does not wait for work to finish.
 
-Work and limit modes also wait for other observed Codex work to stop before a two-minute countdown. Checks run every 60 seconds while waiting, every 15 seconds during countdown and immediately before shutdown. Missing evidence resets the countdown.
+Work and limit modes also wait for other observed Codex work to stop before a two-minute countdown. Checks run every 60 seconds while waiting and every 15 seconds during the countdown. A final check starts after the countdown ends. Missing evidence, a new turn in the selected conversation or a change to the set of accounts in limit mode resets the countdown. A quota window whose reported reset time has passed cannot confirm exhaustion.
 
 Internal Codex guardian records are excluded from work checks; real child jobs are checked. A verified empty history is distinct from an unreadable one. Waiting messages identify examples of running or unreadable jobs. New work, uncertain work observations or newly available account capacity reset the applicable conditional countdown; they do not change a timer plan.
 

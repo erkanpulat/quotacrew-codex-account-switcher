@@ -51,7 +51,7 @@ from codex_account_manager.gui.power import PowerView
 from codex_account_manager.gui.settings import SettingsView
 from codex_account_manager.gui.theme import application_palette, stylesheet
 from codex_account_manager.gui.widgets import label
-from codex_account_manager.monitoring.power import all_accounts_limited
+from codex_account_manager.monitoring.power import account_set_identity, all_accounts_limited
 
 log = get_logger(__name__)
 
@@ -206,6 +206,7 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(root)
         self.toast = label("", "Toast")
+        self._reset_toast_profile: str | None = None
         self.toast.setParent(self)
         self.toast.setWordWrap(True)
         self.toast.hide()
@@ -365,9 +366,10 @@ class MainWindow(QMainWindow):
 
     def _monitoring_changed(self, enabled: bool) -> None:
         self._monitor_message = tr("Monitoring active") if enabled else tr("Monitoring paused")
-        target = self.power_view.controls.plan.target
-        if not enabled and self._monitor_enabled and target is not None and target.mode != "timer":
-            self.power_view.controls.cancel()
+        if not enabled:
+            self._dismiss_reset_toast()
+            if self._monitor_enabled:
+                self.power_view.controls.cancel_conditional()
         self._monitor_enabled = enabled
         self._policy_changed(self.settings.policy.currentData())
         if hasattr(self, "tray"):
@@ -797,7 +799,8 @@ class MainWindow(QMainWindow):
         self.notice.show()
         self._notice_timer.start(12000)
 
-    def _show_toast(self, message: str) -> None:
+    def _show_toast(self, message: str, *, reset_profile: str | None = None) -> None:
+        self._reset_toast_profile = reset_profile
         self.toast.setText(message)
         self.toast.setFixedWidth(min(360, max(180, self.width() - 48)))
         self.toast.adjustSize()
@@ -874,6 +877,8 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _domain_event(self, event) -> None:
+        if event.topic in {"switch.started", "switch.completed"}:
+            self._dismiss_reset_toast()
         if event.topic == "monitor.status":
             self._monitoring_changed(event.payload["enabled"])
         elif event.topic in {
@@ -884,15 +889,17 @@ class MainWindow(QMainWindow):
         }:
             self.power_view.controls.invalidate()
         if event.topic == "health.updated":
-            target = self.power_view.controls.plan.target
-            if (
-                target is not None
-                and target.mode == "limits"
-                and not all_accounts_limited(event.payload["health"], datetime.now(UTC))
-            ):
-                self.power_view.controls.invalidate()
-            self.dashboard._render(event.payload["health"])
-            self.accounts_view._render(event.payload["health"])
+            health = event.payload["health"]
+            plan = self.power_view.controls.plan
+            if plan.target is not None and plan.target.mode == "limits":
+                if not all_accounts_limited(health, datetime.now(UTC)) or (
+                    plan.identity and plan.identity != account_set_identity(health)
+                ):
+                    self.power_view.controls.invalidate()
+            self.dashboard._render(health)
+            self.accounts_view._render(health)
+            if self._monitor_enabled and not self._switching:
+                self._notify_reset_credit(health)
         elif event.topic == "switch.suggested":
             self._switch(event.payload["target"], follow_latest=True)
         elif event.topic == "switch.failed" and "alias" not in event.payload:
@@ -1020,6 +1027,47 @@ class MainWindow(QMainWindow):
                 }:
                     self.notice.hide()
                 self._show_toast(message)
+
+    def _dismiss_reset_toast(self) -> None:
+        if self._reset_toast_profile is not None:
+            self._reset_toast_profile = None
+            self.toast_timer.stop()
+            self.toast.hide()
+
+    def _notify_reset_credit(self, health) -> None:
+        active = [h for h in health if h.is_active]
+        current = active[0] if len(active) == 1 else None
+        if not current or not current.reset_credits or not current.reset_credits.available_count:
+            self._dismiss_reset_toast()
+            return
+        if current.profile_id != self._reset_toast_profile:
+            self._dismiss_reset_toast()
+        use_tray = self.tray.isVisible() and self.tray.supportsMessages()
+        in_app = self.isVisible() and not self.isMinimized()
+        if not (use_tray or in_app) or not self.settings.take_reset_reminder(current):
+            return
+        count = current.reset_credits.available_count
+        credits = (
+            tr("1 reset credit available")
+            if count == 1
+            else tr("{count} reset credits available", count=count)
+        )
+        usage = {
+            current.primary_window_minutes: current.primary_used_percent,
+            current.secondary_window_minutes: current.secondary_used_percent,
+        }
+        remaining = " · ".join(
+            f"{name} {tr('{value}%', value=100 - round(used))}"
+            for minutes, name in ((300, tr("5-hour remaining")), (10080, tr("Weekly remaining")))
+            if (used := usage.get(minutes)) is not None and 0 <= used <= 100
+        )
+        message = "\n".join(
+            (credits, remaining, tr("Review your reset in Codex Settings → Usage & billing."))
+        )
+        if use_tray:
+            self.tray.showMessage(tr("QuotaCrew"), message)
+        if in_app:
+            self._show_toast(message, reset_profile=current.profile_id)
 
     def dispose(self) -> None:
         self.updates.stop()

@@ -54,10 +54,10 @@ def all_accounts_limited(health: list[ProfileHealth], now: datetime) -> bool:
         and not h.stale
         and not h.reauth_required
         and any(
-            minutes in {300, 10080} and used is not None and math.isfinite(used) and used >= 100
-            for minutes, used in (
-                (h.primary_window_minutes, h.primary_used_percent),
-                (h.secondary_window_minutes, h.secondary_used_percent),
+            minutes in {300, 10080} and used == 100 and (reset is None or reset > now.timestamp())
+            for minutes, used, reset in (
+                (h.primary_window_minutes, h.primary_used_percent, h.primary_resets_at),
+                (h.secondary_window_minutes, h.secondary_used_percent, h.secondary_resets_at),
             )
         )
         and h.ordinary_usage_allowed is False
@@ -69,9 +69,17 @@ def all_accounts_limited(health: list[ProfileHealth], now: datetime) -> bool:
     )
 
 
+def account_set_identity(health: list[ProfileHealth]) -> str:
+    return "|".join(
+        sorted(f"{h.profile_id}:{h.identity.fingerprint}" for h in health if h.identity)
+    )
+
+
 def work_finished(target: PowerTarget, turn: dict | None, goal: GoalInfo | None) -> bool:
     if (
         not turn
+        or not turn.get("id")
+        or turn.get("blocked")
         or normalize_turn_status(turn.get("status")) != "completed"
         or goal is None
         or goal.thread_id != target.thread_id
@@ -84,7 +92,7 @@ def work_finished(target: PowerTarget, turn: dict | None, goal: GoalInfo | None)
             and goal.status in {"complete", "completed"}
         )
     # Continuation creates a new turn in the same selected conversation.
-    return not goal.present and bool(turn.get("id"))
+    return not goal.present
 
 
 class ShutdownPlan:
@@ -180,6 +188,7 @@ class PowerChecks:
                                 turn = await self._turn(adapter, thread.id)
                             if (
                                 turn
+                                and turn.get("id")
                                 and not turn.get("blocked")
                                 and normalize_turn_status(turn.get("status")) == "inProgress"
                             ):
@@ -228,9 +237,11 @@ class PowerChecks:
                 goal = await adapter.get_goal(thread_id)
                 if (
                     not turn
+                    or not turn.get("id")
                     or turn.get("blocked")
                     or normalize_turn_status(turn.get("status")) != "inProgress"
                     or goal is None
+                    or goal.thread_id != thread_id
                 ):
                     raise ValueError("Select a verified running conversation first.")
                 if goal.present and goal.status != "active":
@@ -261,8 +272,14 @@ class PowerChecks:
                 self._idle = {key: value for key, value in self._idle.items() if key in listed}
                 tracked = {work.thread_id for work in await WorkTracker().visible()}
                 internal = {t.id for t in threads if t.source == "subAgentGuardian"}
+                # A completed turn can still belong to an active goal between turns.
                 ids = (
-                    tracked | {t.id for t in threads if self._may_be_running(t.status)}
+                    tracked
+                    | {
+                        t.id
+                        for t in threads
+                        if target.mode == "work" or self._may_be_running(t.status)
+                    }
                 ) - internal
                 if target.thread_id:
                     ids.add(target.thread_id)
@@ -288,6 +305,7 @@ class PowerChecks:
                         and self._idle.get(thread_id) == revision
                     ):
                         return
+                    self._idle.pop(thread_id, None)
                     try:
                         async with asyncio.timeout(3):
                             turn = await self._turn(adapter, thread_id)
@@ -302,14 +320,14 @@ class PowerChecks:
                             if status == "notStarted" and thread_id in self._seen_turns:
                                 unavailable.add(thread_id)
                                 return
-                            if status not in {"completed", "failed", "interrupted", "notStarted"}:
+                            if status != "notStarted" and status not in _TERMINAL_STATUSES:
                                 unavailable.add(thread_id)
                                 return
                             if status != "notStarted":
                                 self._seen_turns.add(thread_id)
                             if target.mode == "work" and thread_id != target.thread_id:
                                 goal = await adapter.get_goal(thread_id)
-                                if goal is None:
+                                if goal is None or goal.thread_id != thread_id:
                                     unavailable.add(thread_id)
                                     return
                                 if goal.present and goal.status == "active":
@@ -401,7 +419,7 @@ class PowerChecks:
                             values={"count": pending[0]},
                         )
                     goal = await adapter.get_goal(target.thread_id or "")
-                    if not work_finished(target, selected_turn, goal):
+                    if not selected_turn or not work_finished(target, selected_turn, goal):
                         if goal is None or goal.thread_id != target.thread_id:
                             return PowerEvidence(
                                 False,
@@ -431,7 +449,9 @@ class PowerChecks:
                             "The selected turn has not completed successfully. Shutdown is waiting.",
                         )
                     return PowerEvidence(
-                        True, "Selected work completed.", f"{owner_key}:{target.thread_id}"
+                        True,
+                        "Selected work completed.",
+                        f"{owner_key}:{target.thread_id}:{selected_turn['id']}",
                     )
                 health = await self.accounts.all_health()
                 unidentified = sum(
@@ -459,11 +479,10 @@ class PowerChecks:
                         False,
                         "Not all accounts are confirmed quota-limited. Check Accounts for unverified or outdated information.",
                     )
-                identity = "|".join(
-                    sorted(f"{h.profile_id}:{h.identity.fingerprint}" for h in health if h.identity)
-                )
                 return PowerEvidence(
-                    True, "All saved accounts have verified usage limits.", identity
+                    True,
+                    "All saved accounts have verified usage limits.",
+                    account_set_identity(health),
                 )
         except Exception:
             return PowerEvidence(False, "Waiting for a fresh check.")

@@ -19,15 +19,24 @@ from codex_account_manager.storage.database import initialize_database
 log = get_logger(__name__)
 
 
-def _show_startup_error(title: str, message: str) -> None:
+def _system_language() -> str:
     from PySide6.QtCore import QLocale
+
+    from codex_account_manager.gui.locales import language_for_locale
+
+    locale = QLocale.system()
+    # name() drops explicit scripts, while bcp47Name() shortens zh-CN to zh.
+    tag = locale.bcp47Name()
+    return language_for_locale(locale.name() if tag == "zh" else tag)
+
+
+def _show_startup_error(title: str, message: str) -> None:
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from codex_account_manager.gui.i18n import set_language, tr
-    from codex_account_manager.gui.locales import language_for_locale
 
     _app = QApplication.instance() or QApplication(sys.argv)
-    set_language(language_for_locale(QLocale.system().name()))
+    set_language(_system_language())
     QMessageBox.critical(None, tr(title), tr(message))
 
 
@@ -68,15 +77,15 @@ def run_gui() -> int:
         )
         return 1
 
-    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+    from PySide6.QtCore import QLibraryInfo, QTranslator
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
 
     from codex_account_manager.gui.i18n import language, set_language, tr
-    from codex_account_manager.gui.locales import LOCALES, language_for_locale
+    from codex_account_manager.gui.locales import LOCALES
     from codex_account_manager.storage.repositories import SettingsRepository
 
-    default_language = language_for_locale(QLocale.system().name())
+    default_language = _system_language()
     selected_language = asyncio.run(SettingsRepository().get("language", default_language))
     selected_theme = asyncio.run(SettingsRepository().get("theme", "dark"))
     set_language(selected_language or default_language)

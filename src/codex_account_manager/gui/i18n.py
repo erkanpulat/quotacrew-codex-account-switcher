@@ -8,6 +8,7 @@ from codex_account_manager.gui.i18n_de import DE
 from codex_account_manager.gui.i18n_es import ES
 from codex_account_manager.gui.i18n_ja import JA
 from codex_account_manager.gui.i18n_pt_br import PT_BR
+from codex_account_manager.gui.i18n_zh import ZH
 from codex_account_manager.gui.locales import LOCALES
 
 if TYPE_CHECKING:
@@ -534,6 +535,9 @@ TR = {
     "Work is active or could not be verified.": "Çalışan bir iş var veya iş durumu doğrulanamadı.",
     "Windows did not accept shutdown. The plan was cancelled.": "Windows kapatma isteğini kabul etmedi. Plan iptal edildi.",
     "Shutdown requested. Windows may ask you to save open applications.": "Kapatma istendi. Windows açık uygulamaları kaydetmenizi isteyebilir.",
+    "Reset credit reminders": "Sıfırlama hakkı bildirimi",
+    "While monitoring, notify me once per period when 10% or less remains and a reset is available. Switching continues as usual.": "İzleme açıkken kota %10 veya altına düştüğünde sıfırlama hakkım varsa dönem başına bir kez haber ver. Hesap geçişi etkilenmez.",
+    "Review your reset in Codex Settings → Usage & billing.": "Sıfırlama hakkınızı Codex’te Ayarlar → Kullanım ve faturalandırma bölümünde inceleyin.",
     "Background monitoring": "Otomatik izleme",
     "Start automatic checks and account switching only when you enable this.": "Etkinleştirildiğinde düzenli kontrol ve seçili politikaya göre hesap geçişi başlar.",
     "Keep running in the tray": "Sistem tepsisinde çalışmaya devam et",
@@ -896,7 +900,7 @@ TR = {
 }
 
 
-_CATALOGS = {"en": EN, "tr": TR, "pt_BR": PT_BR, "es": ES, "ja": JA, "de": DE}
+_CATALOGS = {"en": EN, "tr": TR, "pt_BR": PT_BR, "es": ES, "ja": JA, "de": DE, "zh": ZH}
 
 
 def diagnostic_name(name: str) -> str:

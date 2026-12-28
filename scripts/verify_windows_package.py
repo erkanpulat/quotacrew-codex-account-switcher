@@ -37,6 +37,16 @@ def main() -> None:
     args = parser.parse_args()
     executable = Path(args.executable).resolve(strict=True)
     from codex_account_manager import __version__
+    from codex_account_manager.gui.i18n import _CATALOGS
+
+    expected_titles = {"QuotaCrew"}
+    if args.first_run:
+        welcome = "Welcome to QuotaCrew"
+        expected_titles = {
+            catalog.get(welcome, welcome) + suffix
+            for catalog in _CATALOGS.values()
+            for suffix in ("", " - QuotaCrew")
+        }
 
     module = win32api.LoadLibraryEx(str(executable), 0, win32con.LOAD_LIBRARY_AS_DATAFILE)
     try:
@@ -135,20 +145,7 @@ def main() -> None:
                 win32gui.EnumWindows(collect, None)
                 if any("Unhandled exception" in title for title in titles):
                     raise RuntimeError("The packaged GUI opened a startup error dialog.")
-                if any(
-                    title
-                    in (
-                        {
-                            "Welcome to QuotaCrew",
-                            "QuotaCrew uygulamasına hoş geldiniz",
-                            "Welcome to QuotaCrew - QuotaCrew",
-                            "QuotaCrew uygulamasına hoş geldiniz - QuotaCrew",
-                        }
-                        if args.first_run
-                        else {"QuotaCrew"}
-                    )
-                    for title in titles
-                ):
+                if expected_titles.intersection(titles):
                     time.sleep(0.5)
                     if process.poll() is not None:
                         raise RuntimeError("The GUI exited immediately after opening.")

@@ -8,9 +8,10 @@ from codex_account_manager.continuity.policy import (
     ConfirmPolicy,
     SmartQuotaPolicy,
     SwitchPolicy,
+    reset_reminder_periods,
     resolve_policy,
 )
-from codex_account_manager.domain.models import ProfileHealth
+from codex_account_manager.domain.models import ProfileHealth, ResetCredit, ResetCredits
 from codex_account_manager.domain.states import QuotaState, SwitchPolicyKind
 from tests.fakes import account_identity
 
@@ -41,6 +42,58 @@ def _health(
         quota_state=quota,
         last_checked_at=datetime.now(UTC),
     )
+
+
+def test_reset_reminders_use_verified_quota_periods_in_either_order():
+    now = datetime.now(UTC)
+    short = int(now.timestamp()) + 3600
+    week = short + 86400
+    h = replace(
+        _health("a", active=True, primary=90, secondary=89.99),
+        last_checked_at=now,
+        primary_window_minutes=10080,
+        primary_resets_at=week,
+        secondary_window_minutes=300,
+        secondary_resets_at=short,
+        reset_credits=ResetCredits(available_count=1),
+    )
+    assert reset_reminder_periods(h, now) == {10080: week}
+    assert reset_reminder_periods(replace(h, secondary_used_percent=98), now) == {
+        10080: week,
+        300: short,
+    }
+    expired = ResetCredit(
+        status="available", reset_type="codexRateLimits", granted_at=1, expires_at=2
+    )
+    valid = expired.model_copy(update={"expires_at": short})
+    future = valid.model_copy(update={"granted_at": short - 1})
+    assert reset_reminder_periods(
+        replace(h, reset_credits=ResetCredits(available_count=1, credits=(expired, valid))), now
+    ) == {10080: week}
+    for invalid in (
+        dict(is_active=False),
+        dict(identity=None),
+        dict(account_match=False),
+        dict(ordinary_usage_allowed=None),
+        dict(ordinary_usage_allowed=False),
+        dict(stale=True),
+        dict(error="routing 401"),
+        dict(reauth_required=True),
+        dict(last_checked_at=now - timedelta(seconds=61)),
+        dict(primary_used_percent=float("nan")),
+        dict(primary_used_percent=101),
+        dict(primary_window_minutes=None),
+        dict(primary_resets_at=None),
+        dict(primary_resets_at=1),
+        dict(primary_resets_at=week + 0.1),
+        dict(last_checked_at=now + timedelta(seconds=1)),
+        dict(reset_credits=None),
+        dict(reset_credits=ResetCredits(available_count=0)),
+        dict(reset_credits=ResetCredits(available_count=1, credits=(expired,))),
+        dict(reset_credits=ResetCredits(available_count=1, credits=(future,))),
+        dict(reset_credits=ResetCredits(available_count=1, credits=())),
+    ):
+        assert not reset_reminder_periods(replace(h, **invalid), now), invalid
 
 
 def test_manual_never_switches():

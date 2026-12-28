@@ -26,11 +26,11 @@ platform/style plugins and PySide6/Shiboken bindings. Qt PDF, virtual keyboard,
 QML and other unused plugin bundles are not part of this distribution.
 
 Full license texts, copyright notices and dependency versions are in
-`_internal/licenses/LICENSES.txt` in each binary package. Qt 6.11.2 notices are
-also available in [the source tree](packaging/licenses/Qt-6.11.2.txt).
+`_internal/licenses/LICENSES.txt` in each binary package. Qt 6.12.1 notices are
+also available in [the source tree](packaging/licenses/Qt-6.12.1.txt).
 Unmodified corresponding sources are available from
-[Qt Base 6.11.2](https://github.com/qt/qtbase/tree/v6.11.2) and
-[PySide/Shiboken 6.11.2](https://github.com/pyside/pyside-setup/tree/v6.11.2).
+[Qt Base 6.12.1](https://github.com/qt/qtbase/tree/v6.12.1) and
+[PySide/Shiboken 6.12.1](https://github.com/pyside/pyside-setup/tree/v6.12.1).
 
 You may replace the shared libraries with compatible modified versions and
 reverse-engineer the application to debug those modifications. The application

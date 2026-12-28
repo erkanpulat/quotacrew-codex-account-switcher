@@ -24,7 +24,7 @@ Codex Desktop ve VS Code için ücretsiz, açık kaynaklı Windows hesap yöneti
 
 [Nasıl çalışır?](#devam-akışı) · [Kurulum](#kurulum) · [English](README.md)
 
-Windows · Türkçe / English / Português (Brasil) / Español / 日本語 / Deutsch · Açık ve koyu tema · MIT
+Windows · Türkçe / English / Português (Brasil) / Español / 日本語 / Deutsch / 简体中文 · Açık ve koyu tema · MIT
 
 <a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases"><img src="https://img.shields.io/github/downloads/erkanpulat/quotacrew-codex-account-switcher/total?style=for-the-badge&amp;label=GitHub%20indirmeleri&amp;logo=github&amp;logoColor=31d4a1&amp;labelColor=161e28&amp;color=2681f4" width="360" alt="GitHub release dosyalarının indirme sayısı" /></a>
 <br><sub>Microsoft Store indirmeleri bu sayıya dahil değildir.</sub>
@@ -77,6 +77,10 @@ Arayüz dilini değiştirmek için **Ayarlar → Genel → Dil** bölümünden d
 ![İlk açılışta izleme, hesap geçişi ve sohbet devamı tercihleri](docs/images/setup-preferences-tr.png)
 
 Yeni kurulumlarda izleme ve otomatik hesap geçişi seçilidir. Tercihlerinizi ilk açılışta ve daha sonra **Ayarlar**'da değiştirebilirsiniz. Hesap geçişi Codex Desktop'ı yeniden başlatır; çalışmalarınızı kaydedin.
+
+**Ayarlar → Genel → Sıfırlama hakkı bildirimi** varsayılan olarak açıktır. İzleme sırasında etkin hesabın beş saatlik veya haftalık kotası %10 veya altına düşerse ve kullanılabilir hakkı varsa dönem başına bir kez bildirim alırsınız. QuotaCrew, Windows bildirimlerini destekleyen sistemlerde masaüstüne uyarı gönderir. Pencere açıksa içeride de kısa süreli bir uyarı gösterir. İki kontrol arasında kota tükenirse bildirim gelmeyebilir.
+
+**Hesaplarım → Sıfırlama hakkı olanlar** filtresiyle hakları görebilir, sayıya tıklayarak ayrıntıları açabilirsiniz. Hakkı Codex’te kendiniz kullanırsınız. Uyarı otomatik hesap geçişini geciktirmez.
 
 İsteğe bağlı, sıfırlanma zamanlarını dikkate alan seçenek için **Akıllı geçiş (kota ve yenilenme zamanına göre)** ayarını seçin. Geçiş gerektiğinde kalan kota ve yaklaşan sıfırlanmalar birlikte değerlendirilir; her iki pencerede en az %15 kalan hesaplar önceliklidir. Sıfırlanma bilgisi güvenilir değilse veya hiçbir hesap bu rezervi karşılamıyorsa kullanılabilir kotaya göre seçim yapılır. Rezerv sezgisel bir değerdir; görevin tamamlanacağını garanti etmez.
 

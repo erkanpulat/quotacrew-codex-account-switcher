@@ -182,6 +182,46 @@ def _reset_hours(
     return min(seconds, window_seconds) / 3600
 
 
+def reset_reminder_periods(h: ProfileHealth, now: datetime) -> dict[int, int]:
+    """Map low quota windows to their reset times for one reminder per period."""
+    credits = h.reset_credits
+    checked = h.last_checked_at
+    if (
+        not h.is_active
+        or not SwitchPolicy._is_available(h)
+        or h.ordinary_usage_allowed is not True
+        or checked is None
+        or checked.tzinfo is None
+        or not 0 <= (now - checked).total_seconds() <= 60
+        or not credits
+        or not credits.available_count
+    ):
+        return {}
+    timestamp = now.timestamp()
+    if credits.credits is not None and not any(
+        credit.status == "available"
+        and credit.reset_type == "codexRateLimits"
+        and 0 < credit.granted_at <= timestamp
+        and (credit.expires_at is None or credit.expires_at > timestamp)
+        for credit in credits.credits
+    ):
+        return {}
+    periods = {}
+    for minutes, used, reset in (
+        (h.primary_window_minutes, h.primary_used_percent, h.primary_resets_at),
+        (h.secondary_window_minutes, h.secondary_used_percent, h.secondary_resets_at),
+    ):
+        if (
+            minutes in (PRIMARY_WINDOW_MINUTES, WEEKLY_WINDOW_MINUTES)
+            and isinstance(used, (int, float))
+            and 90 <= used <= 100
+            and isinstance(reset, int)
+            and _reset_hours(reset, minutes, minutes, timestamp) is not None
+        ):
+            periods[minutes] = reset
+    return periods
+
+
 def _smart_score(h: ProfileHealth, primary_hours: float, weekly_hours: float) -> float:
     # Start with the limiting headroom. A weekly reset within 24 hours earns
     # up to 60 points, enough to prefer expiring capacity over preserving a

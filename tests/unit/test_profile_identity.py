@@ -5,7 +5,7 @@ import pytest
 from codex_account_manager.accounts.service import AccountService
 from codex_account_manager.domain.identity import AccountIdentity, IdentityState
 from codex_account_manager.domain.models import Profile
-from codex_account_manager.storage.repositories import ProfileRepository
+from codex_account_manager.storage.repositories import ProfileRepository, SettingsRepository
 from tests.fakes import FakeAppServer
 
 
@@ -219,6 +219,19 @@ async def test_four_team_users_bind_independently_and_duplicate_owner_is_rejecte
     with pytest.raises(sqlite3.IntegrityError):
         await repository.bind_account("P3", "W1", user_id="U0")
     assert (await repository.get_by_alias("person-3")).bound_user_id == "U3"
+
+
+async def test_profile_deletion_only_clears_its_own_reminders(migrated_db):
+    profiles = ProfileRepository()
+    settings = SettingsRepository()
+    await profiles.create(Profile(id="P1", alias="one", codex_home="home"))
+    keep = {"reset_reminders": "true", "reset_reminded:P10:300": "123"}
+    await settings.set_many(
+        {**keep, "reset_reminded:P1:300": "123", "reset_reminded:P1:10080": "234"}
+    )
+    await profiles.delete("P1")
+    values = await settings.all()
+    assert {k: v for k, v in values.items() if k.startswith("reset_")} == keep
 
 
 async def test_same_user_can_bind_two_workspaces(migrated_db):

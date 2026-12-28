@@ -26,15 +26,15 @@ from codex_account_manager.core.paths import paths
 from codex_account_manager.core.windows_shell import launch_from_explorer
 from codex_account_manager.platform import package
 
-REPOSITORY = "erkanpulat/quotacrew-codex-auto-resume"
+REPOSITORY = "erkanpulat/quotacrew-codex-account-switcher"
 REPOSITORY_ID = "1391528830"
-RENAMED_REPOSITORY = "erkanpulat/quotacrew-codex-account-switcher"
+PREVIOUS_REPOSITORY = "erkanpulat/quotacrew-codex-auto-resume"
 LEGACY_REPOSITORY = "erkanpulat/codex-quotacrew"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 LEGACY_RELEASES_URL = f"https://github.com/{LEGACY_REPOSITORY}/releases"
 TRUSTED_RELEASES_URLS = (
     RELEASES_URL,
-    f"https://github.com/{RENAMED_REPOSITORY}/releases",
+    f"https://github.com/{PREVIOUS_REPOSITORY}/releases",
     LEGACY_RELEASES_URL,
 )
 API_URL = f"https://api.github.com/repositories/{REPOSITORY_ID}/releases/latest"

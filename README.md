@@ -24,7 +24,7 @@ A free, open-source Windows account manager for Codex Desktop and VS Code. Track
 
 [How it works](#continuation-flow) · [Get started](#get-started) · [Türkçe](README.tr.md)
 
-Windows · English / Türkçe / Português (Brasil) / Español / 日本語 / Deutsch · Light & dark themes · MIT
+Windows · English / Türkçe / Português (Brasil) / Español / 日本語 / Deutsch / 简体中文 · Light & dark themes · MIT
 
 <a href="https://github.com/erkanpulat/quotacrew-codex-account-switcher/releases"><img src="https://img.shields.io/github/downloads/erkanpulat/quotacrew-codex-account-switcher/total?style=for-the-badge&amp;label=GitHub%20downloads&amp;logo=github&amp;logoColor=31d4a1&amp;labelColor=161e28&amp;color=2681f4" width="360" alt="GitHub release asset downloads" /></a>
 <br><sub>Microsoft Store downloads are not included.</sub>
@@ -81,6 +81,10 @@ Version 0.4.0 upgrades the account database. Keep this version installed after u
 ![First-run monitoring, switching and continuation preferences](docs/images/setup-preferences-en.png)
 
 New installations select monitoring and automatic account switching. You can change preferences during setup or later in **Settings**. Switching restarts Codex Desktop; save your work first.
+
+**Settings → General → Reset credit reminders** is on by default. While monitoring, QuotaCrew sends one reminder per quota period when the active account has a reset available and 10% or less of its five-hour or weekly quota left. You get a desktop notification where supported and a brief in-app message when the window is visible. If quota runs out between checks, you may miss the reminder.
+
+Use **My accounts → Has reset credits** to find accounts with credits and click a count to see details. You decide whether to use the reset in Codex. The reminder never delays automatic switching.
 
 For an optional reset-aware alternative, select **Smart switching (quota and reset times)**. When a switch is needed, it balances available quota with upcoming resets, favoring accounts with at least 15% remaining in both windows. If reset information is unreliable or no account meets that reserve, it falls back to available headroom; the reserve is a heuristic, not a guarantee that a task will finish.
 

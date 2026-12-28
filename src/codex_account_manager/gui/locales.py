@@ -29,12 +29,18 @@ LOCALES = {
     "es": Locale("Español", "es", "es", ("%d/%m", "%d/%m/%y", "%d/%m/%Y")),
     "ja": Locale("日本語", "ja-JP", "ja", ("%m/%d", "%Y/%m/%d", "%Y/%m/%d")),
     "de": Locale("Deutsch", "de-DE", "de", ("%d.%m.", "%d.%m.%y", "%d.%m.%Y")),
+    "zh": Locale("简体中文", "zh-CN", "zh_CN", ("%m/%d", "%Y/%m/%d", "%Y/%m/%d")),
 }
 
 
 def language_for_locale(locale_name: str) -> str:
     """Map a Windows or Qt locale to a supported interface language."""
-    prefix = locale_name.replace("-", "_").split("_", 1)[0].lower()
+    prefix, *parts = locale_name.lower().replace("-", "_").split("_")
+    if prefix == "zh":
+        if "hans" in parts:
+            return "zh"
+        if "hant" in parts or not {"cn", "sg"}.intersection(parts):
+            return "en"
     if prefix == "pt":
         return "pt_BR"
     return prefix if prefix in LOCALES else "en"

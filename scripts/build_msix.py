@@ -239,8 +239,8 @@ def make_assets(destination: Path) -> None:
 
 
 LGPL_SOURCES = {
-    "qtbase-everywhere-src-6.11.2.tar.xz": "5b2e00eccaf5a4d8c14134ffa0ea8dfd0a35ae1ffc7f8d87fa4305a1ed23cf22",
-    "pyside-setup-everywhere-src-6.11.2.tar.xz": "cba47efbaad1bedd529725cbc14e21f156c7a19366f07b3edfbb076ffd7afdf8",
+    "qtbase-everywhere-src-6.12.1.tar.xz": "cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53",
+    "pyside-setup-everywhere-src-6.12.1.tar.xz": "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300",
 }
 
 
